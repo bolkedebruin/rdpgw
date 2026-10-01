@@ -2,16 +2,13 @@ package ntlm
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"log"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
 	"github.com/bolkedebruin/rdpgw/shared/auth"
-	"github.com/m7913d/go-ntlm/ntlm"
 	"github.com/patrickmn/go-cache"
 )
 
@@ -19,67 +16,42 @@ const (
 	cacheExpiration = time.Minute
 	cleanupInterval = time.Minute * 5
 
-	// Server names: the domain, and the computer name if the host name is
-	// unknown.
-	defaultServerName = "RDPGW"
-	defaultDomainName = "WORKGROUP"
+	ntlmSignature = "NTLMSSP\x00"
 
-	// NetBIOS names are limited to 15 characters.
-	netbiosNameMaxLen = 15
+	messageTypeNegotiate    = 1
+	messageTypeChallenge    = 2
+	messageTypeAuthenticate = 3
 )
 
+// NTLMAuth drives NTLM handshakes over the gRPC interface. It keeps one
+// Context per session (keyed by the gateway supplied session id) for the
+// duration of the handshake and delegates the actual protocol work to a
+// Backend.
 type NTLMAuth struct {
 	contextCache *cache.Cache
-
-	// Server identity sent to the client in the CHALLENGE (TargetName and
-	// TargetInfo). Clients do not check these names and password
-	// verification does not use them, but Windows with the KB5135557
-	// hardening rejects a CHALLENGE whose NetBIOS names are empty.
-	ServerName    string // NetBIOS computer name, e.g. GATEWAY1
-	DomainName    string // NetBIOS domain name, e.g. WORKGROUP
-	DnsServerName string // e.g. gateway1.example.com
-	DnsDomainName string // e.g. example.com
-
-	Database database.Database
+	backend      Backend
 }
 
-// NewNTLMAuth creates an NTLM authenticator that identifies itself with
-// names derived from the host name.
+// NewNTLMAuth returns an NTLMAuth backed by the in-process verifier that
+// looks up passwords in the given database. Use NewNTLMAuthWithBackend to
+// plug in a different backend such as winbind.
 func NewNTLMAuth(database database.Database) *NTLMAuth {
-	hostname, err := os.Hostname()
-	if err != nil {
-		hostname = ""
-	}
+	return NewNTLMAuthWithBackend(NewLocalBackend(database))
+}
+
+func NewNTLMAuthWithBackend(backend Backend) *NTLMAuth {
 	h := &NTLMAuth{
 		contextCache: cache.New(cacheExpiration, cleanupInterval),
-		Database:     database,
+		backend:      backend,
 	}
-	h.setIdentity(hostname)
+	// Make sure abandoned handshakes release their resources (e.g. child
+	// processes held by the winbind backend). Delete() triggers this too.
+	h.contextCache.OnEvicted(func(_ string, v interface{}) {
+		if c, ok := v.(Context); ok {
+			c.Close()
+		}
+	})
 	return h
-}
-
-// setIdentity derives the server names from hostname. The NetBIOS names are
-// never empty.
-func (h *NTLMAuth) setIdentity(hostname string) {
-	hostname = strings.TrimSuffix(strings.TrimSpace(hostname), ".")
-	short, domain, _ := strings.Cut(hostname, ".")
-
-	h.ServerName = strings.ToUpper(short)
-	if len(h.ServerName) > netbiosNameMaxLen {
-		h.ServerName = h.ServerName[:netbiosNameMaxLen]
-	}
-	if h.ServerName == "" {
-		h.ServerName = defaultServerName
-	}
-	h.DomainName = defaultDomainName
-	h.DnsServerName = hostname
-	if h.DnsServerName == "" {
-		h.DnsServerName = strings.ToLower(h.ServerName)
-	}
-	h.DnsDomainName = domain
-	if h.DnsDomainName == "" {
-		h.DnsDomainName = h.DomainName
-	}
 }
 
 func (h *NTLMAuth) Authenticate(message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
@@ -94,113 +66,70 @@ func (h *NTLMAuth) Authenticate(message *auth.NtlmRequest) (*auth.NtlmResponse, 
 		return r, errors.New("Empty NTLM message specified")
 	}
 
-	c := h.getContext(message.Session)
-	err := c.Authenticate(message.NtlmMessage, r)
-
-	if err != nil || r.Authenticated {
-		h.removeContext(message.Session)
+	raw, err := base64.StdEncoding.DecodeString(message.NtlmMessage)
+	if err != nil {
+		return r, fmt.Errorf("Failed to decode NTLM Authorisation header: %s", err)
 	}
 
-	return r, err
+	messageType, err := parseMessageType(raw)
+	if err != nil {
+		return r, err
+	}
+
+	switch messageType {
+	case messageTypeNegotiate:
+		// A NEGOTIATE message always starts a new handshake, even if a
+		// previous one for this session was left unfinished.
+		h.removeContext(message.Session)
+		c := h.backend.NewContext()
+		challenge, err := c.Negotiate(raw)
+		if err != nil {
+			c.Close()
+			return r, err
+		}
+		h.contextCache.Set(message.Session, c, cache.DefaultExpiration)
+		r.NtlmMessage = base64.StdEncoding.EncodeToString(challenge)
+		return r, nil
+
+	case messageTypeAuthenticate:
+		c, found := h.getContext(message.Session)
+		if !found {
+			return r, errors.New("New NTLM auth sequence should start with negotiate request")
+		}
+		defer h.removeContext(message.Session)
+		username, ok, err := c.Authenticate(raw)
+		if err != nil {
+			return r, err
+		}
+		if ok {
+			r.Authenticated = true
+			r.Username = username
+		}
+		return r, nil
+
+	default:
+		return r, fmt.Errorf("Unexpected NTLM message type %d", messageType)
+	}
 }
 
-func (h *NTLMAuth) getContext(session string) *ntlmContext {
+// parseMessageType validates the NTLMSSP signature and returns the
+// MessageType field (see MS-NLMP 2.2.1).
+func parseMessageType(raw []byte) (uint32, error) {
+	if len(raw) < 12 || string(raw[:8]) != ntlmSignature {
+		return 0, errors.New("Failed to parse NTLM Authorisation header: not an NTLMSSP message")
+	}
+	return binary.LittleEndian.Uint32(raw[8:12]), nil
+}
+
+func (h *NTLMAuth) getContext(session string) (Context, bool) {
 	if c_, found := h.contextCache.Get(session); found {
-		if c, ok := c_.(*ntlmContext); ok {
-			return c
+		if c, ok := c_.(Context); ok {
+			return c, true
 		}
 	}
-	c := new(ntlmContext)
-	c.h = h
-	h.contextCache.Set(session, c, cache.DefaultExpiration)
-	return c
+	return nil, false
 }
 
 func (h *NTLMAuth) removeContext(session string) {
 	h.contextCache.Delete(session)
-}
-
-type ntlmContext struct {
-	session ntlm.ServerSession
-	h       *NTLMAuth
-}
-
-func (c *ntlmContext) Authenticate(authorisationEncoded string, r *auth.NtlmResponse) error {
-	authorisation, err := base64.StdEncoding.DecodeString(authorisationEncoded)
-	if err != nil {
-		return errors.New(fmt.Sprintf("Failed to decode NTLM Authorisation header: %s", err))
-	}
-
-	nm, err := ntlm.ParseNegotiateMessage(authorisation)
-	if err == nil {
-		return c.negotiate(nm, r)
-	}
-	if nm != nil && nm.MessageType == 1 {
-		return errors.New(fmt.Sprintf("Failed to parse NTLM Authorisation header: %s", err))
-	} else if c.session == nil {
-		return errors.New(fmt.Sprintf("New NTLM auth sequence should start with negotioate request"))
-	}
-
-	am, err := ntlm.ParseAuthenticateMessage(authorisation, 2)
-	if err == nil {
-		return c.authenticate(am, r)
-	}
-
-	return errors.New(fmt.Sprintf("Failed to parse NTLM Authorisation header: %s", err))
-}
-
-func (c *ntlmContext) negotiate(nm *ntlm.NegotiateMessage, r *auth.NtlmResponse) error {
-	session, err := ntlm.CreateServerSession(ntlm.Version2, ntlm.ConnectionOrientedMode)
-
-	if err != nil {
-		c.session = nil
-		return errors.New(fmt.Sprintf("Failed to create NTLM server session: %s", err))
-	}
-
-	c.session = session
-	c.session.SetRequireNtHash(true)
-	c.session.SetComputerName(c.h.ServerName)
-	c.session.SetDomainName(c.h.DomainName)
-	c.session.SetDnsComputerName(c.h.DnsServerName)
-	c.session.SetDnsDomainName(c.h.DnsDomainName)
-
-	err = c.session.ProcessNegotiateMessage(nm)
-	if err != nil {
-		return errors.New(fmt.Sprintf("Failed to process NTLM negotiate message: %s", err))
-	}
-
-	// In connection-oriented mode go-ntlm answers the client's NEGOTIATE
-	// flags and sends the names set above.
-	cm, err := c.session.GenerateChallengeMessage()
-	if err != nil {
-		return errors.New(fmt.Sprintf("Failed to generate NTLM challenge message: %s", err))
-	}
-
-	r.NtlmMessage = base64.StdEncoding.EncodeToString(cm.Bytes())
-	return nil
-}
-
-func (c *ntlmContext) authenticate(am *ntlm.AuthenticateMessage, r *auth.NtlmResponse) error {
-	if c.session == nil {
-		return errors.New(fmt.Sprintf("NTLM Authenticate requires active session: first call negotioate"))
-	}
-
-	username := am.UserName.String()
-	password := c.h.Database.GetPassword(username)
-	if password == "" {
-		log.Printf("NTLM: unknown username specified: %s", username)
-		return nil
-	}
-
-	c.session.SetUserInfo(username, password, "")
-
-	err := c.session.ProcessAuthenticateMessage(am)
-	if err != nil {
-		log.Printf("Failed to process NTLM authenticate message: %s", err)
-		return nil
-	}
-
-	r.Authenticated = true
-	r.Username = username
-	return nil
 }

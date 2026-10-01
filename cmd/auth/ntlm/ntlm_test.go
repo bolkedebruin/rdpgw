@@ -289,7 +289,8 @@ func TestChallengeFlags(t *testing.T) {
 }
 
 func TestChallengeTargetInfoDefaults(t *testing.T) {
-	server := newServer()
+	backend := NewLocalBackend(createTestDatabase())
+	server := NewNTLMAuthWithBackend(backend)
 	client := newClient("my_username", "my_password", "")
 	_, cm := runHandshake(t, server, client, nil, nil)
 
@@ -313,8 +314,8 @@ func TestChallengeTargetInfoDefaults(t *testing.T) {
 	if last.AvId != ntlm.MsvAvEOL {
 		t.Errorf("TargetInfo must end with MsvAvEOL")
 	}
-	if got := cm.TargetName.String(); got != server.ServerName {
-		t.Errorf("TargetName %q, want server name %q", got, server.ServerName)
+	if got := cm.TargetName.String(); got != backend.ServerName {
+		t.Errorf("TargetName %q, want server name %q", got, backend.ServerName)
 	}
 }
 
@@ -330,7 +331,7 @@ func TestSetIdentity(t *testing.T) {
 		{"", "RDPGW", "WORKGROUP", "rdpgw", "WORKGROUP"},
 	}
 	for _, tc := range cases {
-		h := &NTLMAuth{}
+		h := &LocalBackend{}
 		h.setIdentity(tc.hostname)
 		if h.ServerName != tc.server || h.DomainName != tc.domain || h.DnsServerName != tc.dnsServer || h.DnsDomainName != tc.dnsDomain {
 			t.Errorf("hostname %q: got %q/%q/%q/%q, want %q/%q/%q/%q", tc.hostname,
