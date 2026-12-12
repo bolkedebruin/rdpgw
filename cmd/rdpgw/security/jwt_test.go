@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/protocol"
 	"golang.org/x/oauth2"
@@ -241,6 +242,50 @@ func TestCheckSessionClientIP(t *testing.T) {
 			}
 			if got, _ := CheckSession(CheckHost)(ctx, "rdp.example.com:3389"); got != tc.want {
 				t.Errorf("CheckSession = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCheckSessionClientIPPrefix asserts that CheckSession compares the
+// token's client ip with the request's exactly by default, and by network
+// prefix when one is configured (clients behind carrier-grade NAT).
+func TestCheckSessionClientIPPrefix(t *testing.T) {
+	cases := []struct {
+		name   string
+		verify bool
+		v4     int
+		tokIp  string
+		reqIp  string
+		want   bool
+	}{
+		{"exact match", true, 0, "203.0.113.10", "203.0.113.10", true},
+		{"same /24 without prefix", true, 0, "203.0.113.10", "203.0.113.20", false},
+		{"same /24 with prefix", true, 24, "203.0.113.10", "203.0.113.20", true},
+		{"different /24 with prefix", true, 24, "203.0.113.10", "198.51.100.10", false},
+		{"verification disabled", false, 0, "203.0.113.10", "198.51.100.10", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oldVerify, oldV4 := VerifyClientIP, clientip.PrefixV4
+			VerifyClientIP, clientip.PrefixV4 = tc.verify, tc.v4
+			defer func() { VerifyClientIP, clientip.PrefixV4 = oldVerify, oldV4 }()
+
+			id := identity.NewUser()
+			id.SetAttribute(identity.AttrClientIp, tc.reqIp)
+			ctx := context.WithValue(context.Background(), identity.CTXKey, id)
+			ctx = context.WithValue(ctx, protocol.CtxTunnel, &protocol.Tunnel{
+				TargetServer: "host.example.com",
+				RemoteAddr:   tc.tokIp,
+			})
+
+			next := func(ctx context.Context, host string) (bool, error) { return true, nil }
+			got, err := CheckSession(next)(ctx, "host.example.com")
+			if err != nil {
+				t.Fatalf("CheckSession: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("CheckSession = %v, want %v", got, tc.want)
 			}
 		})
 	}

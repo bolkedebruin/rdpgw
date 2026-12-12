@@ -268,6 +268,13 @@ Security:
   # A dual-stack client can download over IPv6 and connect over IPv4, which this
   # refuses. Set Server.GatewayAddressIPv4 and Server.GatewayAddressIPv6 to prevent that.
   VerifyClientIp: true
+  # Optional. Compare client ips by network prefix instead of exactly, for clients behind
+  # carrier-grade NAT that connect from several addresses of the same pool. 0 (default)
+  # means exact match. Applies to VerifyClientIp and to pairing the RDG_IN/RDG_OUT halves
+  # of a connection. A stolen token then also works from anywhere in the same /N network
+  # for as long as it is valid. 24 is a reasonable value for IPv4 CGNAT.
+  # ClientIpPrefixV4: 24   # 0-32
+  # ClientIpPrefixV6: 0    # 0-128
 ```
 
 ## How to build & install

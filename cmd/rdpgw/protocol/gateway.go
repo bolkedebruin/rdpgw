@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/transport"
 	"github.com/google/uuid"
@@ -130,7 +131,9 @@ func tunnelOwnerMatches(t *Tunnel, id identity.Identity) bool {
 	if cachedIp == "" {
 		return false
 	}
-	return cachedIp == reqIp
+	// Both halves of a session may leave a CGNAT pool from different
+	// addresses, so honour the configured client ip prefix here as well.
+	return clientip.Match(cachedIp, reqIp)
 }
 
 // headerHasToken reports whether the HTTP header named by name contains

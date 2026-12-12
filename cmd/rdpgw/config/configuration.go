@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/security"
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
@@ -171,6 +172,8 @@ type SecurityConfig struct {
 	QueryTokenSigningKey   string `koanf:"querytokensigningkey"`
 	QueryTokenIssuer       string `koanf:"querytokenissuer"`
 	VerifyClientIp         bool   `koanf:"verifyclientip"`
+	ClientIpPrefixV4       int    `koanf:"clientipprefixv4"`
+	ClientIpPrefixV6       int    `koanf:"clientipprefixv6"`
 	EnableUserToken        bool   `koanf:"enableusertoken"`
 }
 
@@ -249,6 +252,10 @@ func Load(configFile string) Configuration {
 		log.Fatalf("refusing to start: %s", err)
 	}
 	Conf = c
+
+	if err := clientip.Validate(Conf.Security.ClientIpPrefixV4, Conf.Security.ClientIpPrefixV6); err != nil {
+		log.Fatalf("invalid configuration: %s", err)
+	}
 
 	if len(Conf.Security.PAATokenEncryptionKey) != 32 {
 		Conf.Security.PAATokenEncryptionKey, _ = security.GenerateRandomString(32)
