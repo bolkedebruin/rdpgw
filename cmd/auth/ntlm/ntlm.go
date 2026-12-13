@@ -1,7 +1,6 @@
 package ntlm
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -189,43 +188,6 @@ func (h *NTLMAuth) targetInfo() *ntlm.AvPairs {
 	return pairs
 }
 
-// AUTHENTICATE_MESSAGE layout (MS-NLMP 2.2.1.3), as used by
-// normalizeAuthenticateMessage.
-const (
-	authenticateMinLen = 64 // fixed part, up to and including the flags
-	lmLenOff           = 12 // LmChallengeResponseLen (uint16), then MaxLen (uint16)
-	lmOffOff           = 16 // LmChallengeResponseBufferOffset (uint32)
-	ntLenOff           = 20 // NtChallengeResponseLen (uint16)
-	lmV2Len            = 24 // length of an LMv2 response
-)
-
-// normalizeAuthenticateMessage works around go-ntlm rejecting an
-// AUTHENTICATE message whose LmChallengeResponse is empty. Windows App on
-// Android/iOS/macOS sends LmChallengeResponseLen == 0 with NTLMv2. When that
-// is the case, a 24-byte all-zero LM response is appended to the message so
-// the parser accepts it.
-//
-// This is safe because rdpgw-auth sets SetRequireNtHash(true): the LM
-// response is never used to accept a login, and go-ntlm does not verify the
-// MIC. Only an LM length of exactly 0 is rewritten; truncated responses of
-// 1..23 bytes are left alone and still rejected.
-func normalizeAuthenticateMessage(msg []byte) []byte {
-	if len(msg) < authenticateMinLen ||
-		!bytes.Equal(msg[0:8], []byte("NTLMSSP\x00")) ||
-		binary.LittleEndian.Uint32(msg[8:12]) != 3 ||
-		binary.LittleEndian.Uint16(msg[lmLenOff:]) != 0 ||
-		binary.LittleEndian.Uint16(msg[ntLenOff:]) == 0 {
-		return msg
-	}
-
-	out := make([]byte, len(msg), len(msg)+lmV2Len)
-	copy(out, msg)
-	binary.LittleEndian.PutUint16(out[lmLenOff:], lmV2Len)   // Len
-	binary.LittleEndian.PutUint16(out[lmLenOff+2:], lmV2Len) // MaxLen
-	binary.LittleEndian.PutUint32(out[lmOffOff:], uint32(len(msg)))
-	return append(out, make([]byte, lmV2Len)...)
-}
-
 type ntlmContext struct {
 	session ntlm.ServerSession
 	h       *NTLMAuth
@@ -247,7 +209,7 @@ func (c *ntlmContext) Authenticate(authorisationEncoded string, r *auth.NtlmResp
 		return errors.New(fmt.Sprintf("New NTLM auth sequence should start with negotioate request"))
 	}
 
-	am, err := ntlm.ParseAuthenticateMessage(normalizeAuthenticateMessage(authorisation), 2)
+	am, err := ntlm.ParseAuthenticateMessage(authorisation, 2)
 	if err == nil {
 		return c.authenticate(am, r)
 	}

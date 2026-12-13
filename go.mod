@@ -59,7 +59,10 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-// go-ntlm encodes characters above U+00FF wrongly, which breaks NTLM logins
-// with such user names, domains or passwords. Use the fork with the fix
-// until https://github.com/m7913d/go-ntlm/pull/2 is merged and released.
-replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261213105212-c684353db3f2
+// Use the fork (branch rdpgw) until these go-ntlm fixes are merged and
+// released:
+// - https://github.com/m7913d/go-ntlm/pull/2: characters above U+00FF broke
+//   NTLM logins with such user names, domains or passwords.
+// - https://github.com/m7913d/go-ntlm/pull/4: an empty LM response, as sent
+//   by the Windows App, was rejected.
+replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261213111708-6e59a53a44a9

@@ -1,7 +1,6 @@
 package ntlm
 
 import (
-	"bytes"
 	"crypto/hmac"
 	"crypto/md5"
 	"encoding/base64"
@@ -398,69 +397,6 @@ func TestNtlmZeroLengthLmResponse(t *testing.T) {
 	r, _ = runHandshake(t, newServer(), client, nil, emptyLmResponse)
 	if r.Authenticated || r.Username != "" {
 		t.Errorf("Authenticated with wrong password and zero-length LM response")
-	}
-}
-
-func TestNormalizeAuthenticateMessage(t *testing.T) {
-	client := newClient("my_username", "my_password", "")
-	_, cm := runChallenge(t, newServer(), "N", client, nil)
-	client.ProcessChallengeMessage(cm)
-	nm, _ := client.GenerateNegotiateMessage()
-
-	build := func(lmLen int) []byte {
-		am, _ := client.GenerateAuthenticateMessage()
-		am.LmChallengeResponse, _ = ntlm.CreateBytePayload(make([]byte, lmLen))
-		return am.Bytes()
-	}
-
-	// Exactly zero: rewritten to a 24-byte zero LM response at the end.
-	in := build(0)
-	out := normalizeAuthenticateMessage(in)
-	if len(out) != len(in)+lmV2Len {
-		t.Fatalf("normalized length %d, want %d", len(out), len(in)+lmV2Len)
-	}
-	if binary.LittleEndian.Uint16(out[lmLenOff:]) != lmV2Len || binary.LittleEndian.Uint16(out[lmLenOff+2:]) != lmV2Len || binary.LittleEndian.Uint32(out[lmOffOff:]) != uint32(len(in)) {
-		t.Errorf("LM payload header not rewritten correctly")
-	}
-	if !bytes.Equal(out[len(in):], make([]byte, lmV2Len)) {
-		t.Errorf("appended LM response must be zero")
-	}
-	if binary.LittleEndian.Uint16(in[lmLenOff:]) != 0 {
-		t.Errorf("input must not be modified")
-	}
-	am, err := ntlm.ParseAuthenticateMessage(out, 2)
-	if err != nil {
-		t.Fatalf("normalized message does not parse: %s", err)
-	}
-	if am.UserName.String() != "my_username" {
-		t.Errorf("normalized message lost the user name: %q", am.UserName.String())
-	}
-	if _, err := ntlm.ParseAuthenticateMessage(in, 2); err == nil {
-		t.Errorf("expected go-ntlm to reject the zero-length LM response; workaround may be obsolete")
-	}
-
-	// Truncated LM responses (1..23 bytes) are left alone.
-	for _, n := range []int{1, lmV2Len - 1} {
-		in := build(n)
-		if out := normalizeAuthenticateMessage(in); !bytes.Equal(out, in) {
-			t.Errorf("LM length %d must not be rewritten", n)
-		}
-	}
-	// A normal 24-byte LM response is left alone.
-	if in := build(lmV2Len); !bytes.Equal(normalizeAuthenticateMessage(in), in) {
-		t.Errorf("LM length 24 must not be rewritten")
-	}
-	// Other message types, short messages and empty NT responses are left alone.
-	if in := nm.Bytes(); !bytes.Equal(normalizeAuthenticateMessage(in), in) {
-		t.Errorf("NEGOTIATE message must not be rewritten")
-	}
-	if in := build(0)[:authenticateMinLen-1]; !bytes.Equal(normalizeAuthenticateMessage(in), in) {
-		t.Errorf("short message must not be rewritten")
-	}
-	noNt := build(0)
-	binary.LittleEndian.PutUint16(noNt[ntLenOff:], 0)
-	if !bytes.Equal(normalizeAuthenticateMessage(noNt), noNt) {
-		t.Errorf("message without NT response must not be rewritten")
 	}
 }
 
