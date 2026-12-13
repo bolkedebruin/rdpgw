@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 
@@ -80,7 +81,15 @@ type Configuration struct {
 }
 
 type ServerConfig struct {
-	GatewayAddress       string   `koanf:"gatewayaddress"`
+	GatewayAddress string `koanf:"gatewayaddress"`
+	// GatewayAddressIPv4 and GatewayAddressIPv6 replace GatewayAddress in
+	// rdp files downloaded over that address family. Point each at a name
+	// with only A or only AAAA records: VerifyClientIp binds the token to
+	// the download address, so a dual-stack client must reach the gateway
+	// over the same family. They only apply with Caps.TokenAuth and
+	// Security.VerifyClientIp enabled.
+	GatewayAddressIPv4   string   `koanf:"gatewayaddressipv4"`
+	GatewayAddressIPv6   string   `koanf:"gatewayaddressipv6"`
 	Port                 int      `koanf:"port"`
 	BindAddress          string   `koanf:"bindaddress"`
 	CertFile             string   `koanf:"certfile"`
@@ -320,12 +329,58 @@ func Load(configFile string) Configuration {
 		log.Fatalf("header authentication is configured but no user header was specified")
 	}
 
-	// prepend '//' if required for URL parsing
-	if !strings.Contains(Conf.Server.GatewayAddress, "//") {
-		Conf.Server.GatewayAddress = "//" + Conf.Server.GatewayAddress
-	}
-
 	return Conf
+}
+
+// ParseGatewayAddress parses a gateway address given as a host, host:port
+// or URL. Without a scheme it defaults to https.
+func ParseGatewayAddress(address string) (*url.URL, error) {
+	if !strings.Contains(address, "//") {
+		address = "//" + address
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme == "" {
+		u.Scheme = "https"
+	}
+	return u, nil
+}
+
+// FamilyGatewayAddresses parses Server.GatewayAddressIPv4 and
+// Server.GatewayAddressIPv6, each a host name with an optional port. It
+// returns nil for an address that is not set. The addresses only apply
+// when the PAA token is bound to the client ip (Caps.TokenAuth and
+// Security.VerifyClientIp): without that binding a client that downloads
+// over IPv6 can connect over IPv4, and an IPv6-only name would only break
+// clients without a working IPv6 path. Otherwise both are nil.
+func (c *Configuration) FamilyGatewayAddresses() (v4, v6 *url.URL, err error) {
+	if v4, err = familyGatewayAddress("gatewayaddressipv4", c.Server.GatewayAddressIPv4); err != nil {
+		return nil, nil, err
+	}
+	if v6, err = familyGatewayAddress("gatewayaddressipv6", c.Server.GatewayAddressIPv6); err != nil {
+		return nil, nil, err
+	}
+	if (v4 != nil || v6 != nil) && !(c.Caps.TokenAuth && c.Security.VerifyClientIp) {
+		log.Printf("Ignoring server.gatewayaddressipv4 and server.gatewayaddressipv6: " +
+			"they only apply when caps.tokenauth and security.verifyclientip are enabled")
+		return nil, nil, nil
+	}
+	return v4, v6, nil
+}
+
+// familyGatewayAddress parses an optional per address family gateway
+// address. It returns nil when the address is not set.
+func familyGatewayAddress(key string, address string) (*url.URL, error) {
+	if address == "" {
+		return nil, nil
+	}
+	u, err := ParseGatewayAddress(address)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("server.%s: invalid gateway address %q", key, address)
+	}
+	return u, nil
 }
 
 func (s *ServerConfig) OpenIDEnabled() bool {

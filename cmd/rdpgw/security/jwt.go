@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/protocol"
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -30,6 +31,11 @@ var (
 var ExpiryTime time.Duration = 5
 var VerifyClientIP bool = true
 
+// FamilyGatewayAddresses is set when server.gatewayaddressipv4 or
+// server.gatewayaddressipv6 is in use. It only changes the advice logged on
+// an address family mismatch.
+var FamilyGatewayAddresses bool
+
 type customClaims struct {
 	RemoteServer string `json:"remoteServer"`
 	ClientIP     string `json:"clientIp"`
@@ -49,15 +55,33 @@ func CheckSession(next protocol.CheckHostFunc) protocol.CheckHostFunc {
 
 		// use identity from context rather then set by tunnel
 		id := identity.FromCtx(ctx)
-		if VerifyClientIP && tunnel.RemoteAddr != id.GetAttribute(identity.AttrClientIp) {
+		clientIp, _ := id.GetAttribute(identity.AttrClientIp).(string)
+		if VerifyClientIP && (clientIp == "" || tunnel.RemoteAddr != clientIp) {
 			log.Printf("Current client ip address %s does not match token client ip %s",
-				id.GetAttribute(identity.AttrClientIp), tunnel.RemoteAddr)
+				clientIp, tunnel.RemoteAddr)
+			if clientip.FamiliesDiffer(clientIp, tunnel.RemoteAddr) {
+				logFamilyMismatch()
+			}
 			return false, nil
 		}
 		return next(ctx, host)
 	}
 }
 
+// logFamilyMismatch explains a client ip mismatch where the rdp file was
+// downloaded over one address family and the gateway reached over the other.
+func logFamilyMismatch() {
+	if FamilyGatewayAddresses {
+		log.Printf("The rdp file was downloaded over one ip family and the gateway was " +
+			"reached over the other. Check that server.gatewayaddressipv4 and " +
+			"server.gatewayaddressipv6 each resolve to one address family only, and that no " +
+			"proxy in between changes the family")
+		return
+	}
+	log.Printf("The rdp file was downloaded over one ip family and the gateway was " +
+		"reached over the other. Set server.gatewayaddressipv4 and server.gatewayaddressipv6 " +
+		"to names with only A and only AAAA records to keep dual-stack clients on one family")
+}
 func CheckPAACookie(ctx context.Context, tokenString string) (bool, error) {
 	if tokenString == "" {
 		log.Printf("no token to parse")

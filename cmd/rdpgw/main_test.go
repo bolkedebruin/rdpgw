@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"net/url"
+	"reflect"
+	"testing"
+)
 
 func TestListenAddress(t *testing.T) {
 	tests := []struct {
@@ -20,5 +24,16 @@ func TestListenAddress(t *testing.T) {
 				t.Fatalf("listenAddress(%q, %d) = %q, want %q", test.bindAddress, test.port, got, test.want)
 			}
 		})
+	}
+}
+
+func TestHostnames(t *testing.T) {
+	gw, _ := url.Parse("https://gw.example.com:8443/callback")
+	v6, _ := url.Parse("https://gw6.example.com")
+	ip, _ := url.Parse("https://[2001:db8::1]:443")
+	got := hostnames(gw, nil, v6, ip)
+	want := []string{"gw.example.com", "gw6.example.com"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("hostnames = %v, want %v", got, want)
 	}
 }

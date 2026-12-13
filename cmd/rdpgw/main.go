@@ -84,17 +84,19 @@ func main() {
 	conf = config.Load(opts.ConfigFile)
 
 	// set callback url and external advertised gateway address
-	url, err := url.Parse(conf.Server.GatewayAddress)
+	url, err := config.ParseGatewayAddress(conf.Server.GatewayAddress)
 	if err != nil {
-		log.Printf("Cannot parse server gateway address %s due to %s", url, err)
-	}
-	if url.Scheme == "" {
-		url.Scheme = "https"
+		log.Fatalf("Cannot parse server gateway address %s due to %s", conf.Server.GatewayAddress, err)
 	}
 	url.Path = "callback"
+	gatewayIPv4, gatewayIPv6, err := conf.FamilyGatewayAddresses()
+	if err != nil {
+		log.Fatalf("%s", err)
+	}
 
 	// set security options
 	security.VerifyClientIP = conf.Security.VerifyClientIp
+	security.FamilyGatewayAddresses = gatewayIPv4 != nil || gatewayIPv6 != nil
 	security.SigningKey = []byte(conf.Security.PAATokenSigningKey)
 	security.EncryptionKey = []byte(conf.Security.PAATokenEncryptionKey)
 	security.UserEncryptionKey = []byte(conf.Security.UserTokenEncryptionKey)
@@ -126,6 +128,8 @@ func main() {
 			OverridableRdpKeys: conf.Client.RdpOverridableKeys,
 		},
 		GatewayAddress:           url,
+		GatewayAddressIPv4:       gatewayIPv4,
+		GatewayAddressIPv6:       gatewayIPv6,
 		TemplateFile:             conf.Client.Defaults,
 		RdpSigningCert:           conf.Client.SigningCert,
 		RdpSigningKey:            conf.Client.SigningKey,
@@ -180,7 +184,7 @@ func main() {
 
 			certMgr := autocert.Manager{
 				Prompt:     autocert.AcceptTOS,
-				HostPolicy: autocert.HostWhitelist(url.Host),
+				HostPolicy: autocert.HostWhitelist(hostnames(url, gatewayIPv4, gatewayIPv6)...),
 				Cache:      autocert.DirCache("/tmp/rdpgw"),
 			}
 			cfg.GetCertificate = certMgr.GetCertificate
@@ -348,4 +352,17 @@ func main() {
 	if err != nil {
 		log.Fatal("ListenAndServe: ", err)
 	}
+}
+
+// hostnames returns the host names, without port, of the addresses that
+// are set. IP literals are left out: ACME cannot issue certificates for
+// them.
+func hostnames(addresses ...*url.URL) []string {
+	var names []string
+	for _, u := range addresses {
+		if u != nil && net.ParseIP(u.Hostname()) == nil {
+			names = append(names, u.Hostname())
+		}
+	}
+	return names
 }
