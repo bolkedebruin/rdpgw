@@ -17,6 +17,16 @@ func writeFile(t *testing.T, dir, name, content string) string {
 	return p
 }
 
+// writeHelper writes an executable stand-in for ntlm_auth.
+func writeHelper(t *testing.T, dir string) string {
+	t.Helper()
+	p := writeFile(t, dir, "ntlm_auth", "#!/bin/sh\n")
+	if err := os.Chmod(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func TestLoadDefaultsToFileBackend(t *testing.T) {
 	dir := t.TempDir()
 	p := writeFile(t, dir, "rdpgw-auth.yaml", `
@@ -52,7 +62,7 @@ func TestLoadMissingFileUsesDefaults(t *testing.T) {
 
 func TestLoadWinbind(t *testing.T) {
 	dir := t.TempDir()
-	helper := writeFile(t, dir, "ntlm_auth", "#!/bin/sh\n")
+	helper := writeHelper(t, dir)
 	p := writeFile(t, dir, "rdpgw-auth.yaml", `
 Ntlm:
   Backend: winbind
@@ -80,7 +90,13 @@ Ntlm:
 }
 
 func TestValidate(t *testing.T) {
-	helper := writeFile(t, t.TempDir(), "ntlm_auth", "#!/bin/sh\n")
+	dir := t.TempDir()
+	helper := writeHelper(t, dir)
+	notExecutable := writeFile(t, dir, "not_executable", "#!/bin/sh\n")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(helper, link); err != nil {
+		t.Fatal(err)
+	}
 	// winbind returns a valid winbind configuration changed by modify.
 	winbind := func(modify func(w *WinbindConfig)) NtlmConfig {
 		w := WinbindConfig{NtlmAuthPath: helper, RequireMembershipOf: "S-1-5-21-1-2-3-1104", Timeout: 1, MaxHelpers: 1}
@@ -99,6 +115,9 @@ func TestValidate(t *testing.T) {
 		{"empty backend", NtlmConfig{}, "unknown Ntlm.Backend"},
 		{"missing path", winbind(func(w *WinbindConfig) { w.NtlmAuthPath = "" }), "NtlmAuthPath must be set"},
 		{"nonexistent path", winbind(func(w *WinbindConfig) { w.NtlmAuthPath = "/nonexistent/ntlm_auth" }), "is not usable"},
+		{"symlink to helper", winbind(func(w *WinbindConfig) { w.NtlmAuthPath = link }), ""},
+		{"directory", winbind(func(w *WinbindConfig) { w.NtlmAuthPath = dir }), "is not a regular file"},
+		{"not executable", winbind(func(w *WinbindConfig) { w.NtlmAuthPath = notExecutable }), "is not executable"},
 		{"missing group", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "" }), "RequireMembershipOf must be set"},
 		{"blank group", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = " " }), "RequireMembershipOf must be set"},
 		{"zero timeout", winbind(func(w *WinbindConfig) { w.Timeout = 0 }), "Timeout must be positive"},

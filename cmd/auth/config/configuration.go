@@ -122,8 +122,16 @@ func (c *Configuration) Validate() error {
 		if w.NtlmAuthPath == "" {
 			return errors.New("Ntlm.Winbind.NtlmAuthPath must be set")
 		}
-		if _, err := os.Stat(w.NtlmAuthPath); err != nil {
+		// Stat follows symlinks, so a link to the binary is accepted.
+		info, err := os.Stat(w.NtlmAuthPath)
+		if err != nil {
 			return fmt.Errorf("Ntlm.Winbind.NtlmAuthPath %q is not usable: %w", w.NtlmAuthPath, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("Ntlm.Winbind.NtlmAuthPath %q is not a regular file", w.NtlmAuthPath)
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			return fmt.Errorf("Ntlm.Winbind.NtlmAuthPath %q is not executable", w.NtlmAuthPath)
 		}
 		if strings.TrimSpace(w.RequireMembershipOf) == "" {
 			return errors.New("Ntlm.Winbind.RequireMembershipOf must be set: name the group (SID or DOMAIN\\Group) whose members may log on")
