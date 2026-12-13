@@ -31,7 +31,7 @@ func createTestDatabase() database.Database {
 
 // newServer returns an NTLMAuth with the test database and default names.
 func newServer() *NTLMAuth {
-	return NewNTLMAuth(createTestDatabase(), config.NtlmConfig{})
+	return NewNTLMAuth(createTestDatabase())
 }
 
 // newClient returns a go-ntlm client session for the given credentials.
@@ -299,9 +299,6 @@ func TestChallengeTargetInfoDefaults(t *testing.T) {
 	if cm.TargetInfo.Find(ntlm.MsvAvTimestamp) != nil {
 		t.Errorf("TargetInfo must not contain MsvAvTimestamp")
 	}
-	if cm.TargetInfo.Find(ntlm.MsvAvDnsTreeName) != nil {
-		t.Errorf("empty DnsTreeName must be omitted")
-	}
 	for _, p := range cm.TargetInfo.List {
 		if p.AvId != ntlm.MsvAvEOL && p.AvLen == 0 {
 			t.Errorf("TargetInfo contains empty AV pair %d", p.AvId)
@@ -316,39 +313,7 @@ func TestChallengeTargetInfoDefaults(t *testing.T) {
 	}
 }
 
-func TestChallengeTargetInfoConfigured(t *testing.T) {
-	conf := config.NtlmConfig{
-		ServerName:    "GATEWAY1",
-		DomainName:    "EXAMPLE",
-		DnsServerName: "gateway1.example.com",
-		DnsDomainName: "example.com",
-		DnsTreeName:   "forest.example.com",
-	}
-	server := NewNTLMAuth(createTestDatabase(), conf)
-	client := newClient("my_username", "my_password", "")
-	r, cm := runHandshake(t, server, client, nil, nil)
-	if !r.Authenticated {
-		t.Errorf("Failed to authenticate")
-	}
-
-	want := map[ntlm.AvPairType]string{
-		ntlm.MsvAvNbComputerName:  conf.ServerName,
-		ntlm.MsvAvNbDomainName:    conf.DomainName,
-		ntlm.MsvAvDnsComputerName: conf.DnsServerName,
-		ntlm.MsvAvDnsDomainName:   conf.DnsDomainName,
-		ntlm.MsvAvDnsTreeName:     conf.DnsTreeName,
-	}
-	for id, w := range want {
-		if v, _ := avString(cm.TargetInfo, id); v != w {
-			t.Errorf("AV pair %d = %q, want %q", id, v, w)
-		}
-	}
-	if got := utf16leDecode(cm.TargetName.Payload); got != conf.ServerName {
-		t.Errorf("TargetName %q, want %q", got, conf.ServerName)
-	}
-}
-
-func TestApplyDefaults(t *testing.T) {
+func TestSetIdentity(t *testing.T) {
 	cases := []struct {
 		hostname                             string
 		server, domain, dnsServer, dnsDomain string
@@ -361,19 +326,12 @@ func TestApplyDefaults(t *testing.T) {
 	}
 	for _, tc := range cases {
 		h := &NTLMAuth{}
-		h.applyDefaults(tc.hostname)
-		if h.ServerName != tc.server || h.DomainName != tc.domain || h.DnsServerName != tc.dnsServer || h.DnsDomainName != tc.dnsDomain || h.DnsTreeName != "" {
-			t.Errorf("hostname %q: got %q/%q/%q/%q/%q, want %q/%q/%q/%q/\"\"", tc.hostname,
-				h.ServerName, h.DomainName, h.DnsServerName, h.DnsDomainName, h.DnsTreeName,
+		h.setIdentity(tc.hostname)
+		if h.ServerName != tc.server || h.DomainName != tc.domain || h.DnsServerName != tc.dnsServer || h.DnsDomainName != tc.dnsDomain {
+			t.Errorf("hostname %q: got %q/%q/%q/%q, want %q/%q/%q/%q", tc.hostname,
+				h.ServerName, h.DomainName, h.DnsServerName, h.DnsDomainName,
 				tc.server, tc.domain, tc.dnsServer, tc.dnsDomain)
 		}
-	}
-
-	// Configured values are kept.
-	h := &NTLMAuth{ServerName: "SRV", DomainName: "CORP", DnsServerName: "srv.corp.example", DnsDomainName: "corp.example"}
-	h.applyDefaults("other.host.example")
-	if h.ServerName != "SRV" || h.DomainName != "CORP" || h.DnsServerName != "srv.corp.example" || h.DnsDomainName != "corp.example" {
-		t.Errorf("configured values overwritten: %+v", h)
 	}
 }
 
@@ -461,19 +419,18 @@ func TestNormalizeAuthenticateMessage(t *testing.T) {
 }
 
 // The NTLMv2 hash is computed with the domain from the client's AUTHENTICATE
-// message, so the advertised domain does not affect password verification.
+// message, so a client domain that differs from the advertised WORKGROUP
+// does not affect password verification.
 func TestNtlmAdvertisedDomainDoesNotAffectVerification(t *testing.T) {
 	for _, clientDomain := range []string{"", "CORP", "SOMETHINGELSE"} {
-		server := NewNTLMAuth(createTestDatabase(), config.NtlmConfig{DomainName: "CORP", DnsDomainName: "corp.example"})
 		client := newClient("my_username", "my_password", clientDomain)
-		r, _ := runHandshake(t, server, client, nil, nil)
+		r, _ := runHandshake(t, newServer(), client, nil, nil)
 		if !r.Authenticated {
 			t.Errorf("client domain %q: failed to authenticate", clientDomain)
 		}
 
-		server = NewNTLMAuth(createTestDatabase(), config.NtlmConfig{DomainName: "CORP"})
 		client = newClient("my_username", "my_invalid_password", clientDomain)
-		r, _ = runHandshake(t, server, client, nil, nil)
+		r, _ = runHandshake(t, newServer(), client, nil, nil)
 		if r.Authenticated {
 			t.Errorf("client domain %q: authenticated with wrong password", clientDomain)
 		}
@@ -498,7 +455,7 @@ func TestNtlmNonLatin1Password(t *testing.T) {
 		{"wrong key", "00000000000000000000000000000000", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := NewNTLMAuth(db, config.NtlmConfig{})
+			server := NewNTLMAuth(db)
 			client := newClient("User", "Pa€€word", "Domain")
 			raw, cm := runChallenge(t, server, "U", client, nil)
 			clientChallenge, _ := ntlm.ParseChallengeMessage(raw)

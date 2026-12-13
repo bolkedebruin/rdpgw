@@ -39,10 +39,10 @@ type AuthServiceImpl struct {
 var conf config.Configuration
 var _ auth.AuthenticateServer = (*AuthServiceImpl)(nil)
 
-func NewAuthService(serviceName string, database database.Database, ntlmConf config.NtlmConfig) auth.AuthenticateServer {
+func NewAuthService(serviceName string, database database.Database) auth.AuthenticateServer {
 	s := &AuthServiceImpl{
 		serviceName: serviceName,
-		ntlm: ntlm.NewNTLMAuth(database, ntlmConf),
+		ntlm: ntlm.NewNTLMAuth(database),
 	}
 	return s
 }
@@ -142,7 +142,7 @@ func main() {
 
 	server := grpc.NewServer()
 	db := database.NewConfig(conf.Users)
-	service := NewAuthService(opts.ServiceName, db, conf.Ntlm)
+	service := NewAuthService(opts.ServiceName, db)
 	auth.RegisterAuthenticateServer(server, service)
 	server.Serve(listener)
 }

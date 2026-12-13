@@ -12,7 +12,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/bolkedebruin/rdpgw/cmd/auth/config"
 	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
 	"github.com/bolkedebruin/rdpgw/shared/auth"
 	"github.com/m7913d/go-ntlm/ntlm"
@@ -23,8 +22,8 @@ const (
 	cacheExpiration = time.Minute
 	cleanupInterval = time.Minute * 5
 
-	// Fallbacks used when nothing is configured and the host name cannot
-	// be used.
+	// Server names: the domain, and the computer name if the host name is
+	// unknown.
 	defaultServerName = "RDPGW"
 	defaultDomainName = "WORKGROUP"
 
@@ -57,72 +56,54 @@ var supportedFlags = []ntlm.NegotiateFlag{
 type NTLMAuth struct {
 	contextCache *cache.Cache
 
-	// Information about the server, returned to the client during authentication
-	ServerName    string // NetBIOS computer name, e.g. EXAMPLE1
-	DomainName    string // NetBIOS domain name, e.g. EXAMPLE
-	DnsServerName string // e.g. example1.example.com
+	// Server identity sent to the client in the CHALLENGE (TargetName and
+	// TargetInfo). Clients do not check these names and password
+	// verification does not use them, but Windows with the KB5135557
+	// hardening rejects a CHALLENGE whose NetBIOS names are empty.
+	ServerName    string // NetBIOS computer name, e.g. GATEWAY1
+	DomainName    string // NetBIOS domain name, e.g. WORKGROUP
+	DnsServerName string // e.g. gateway1.example.com
 	DnsDomainName string // e.g. example.com
-	DnsTreeName   string // e.g. example.com (omitted when empty)
 
 	Database database.Database
 }
 
-// NewNTLMAuth creates an NTLM authenticator that advertises the configured
-// server identity. Empty fields get defaults derived from the host name.
-func NewNTLMAuth(database database.Database, conf config.NtlmConfig) *NTLMAuth {
+// NewNTLMAuth creates an NTLM authenticator that identifies itself with
+// names derived from the host name.
+func NewNTLMAuth(database database.Database) *NTLMAuth {
 	hostname, err := os.Hostname()
 	if err != nil {
 		hostname = ""
 	}
 	h := &NTLMAuth{
-		contextCache:  cache.New(cacheExpiration, cleanupInterval),
-		Database:      database,
-		ServerName:    conf.ServerName,
-		DomainName:    conf.DomainName,
-		DnsServerName: conf.DnsServerName,
-		DnsDomainName: conf.DnsDomainName,
-		DnsTreeName:   conf.DnsTreeName,
+		contextCache: cache.New(cacheExpiration, cleanupInterval),
+		Database:     database,
 	}
-	h.applyDefaults(hostname)
+	h.setIdentity(hostname)
 	return h
 }
 
-// applyDefaults fills empty server identity fields. Windows clients with the
-// KB5135557 hardening require non-empty MsvAvNbComputerName and
-// MsvAvNbDomainName when signing is negotiated, so those two are never left
-// empty.
-func (h *NTLMAuth) applyDefaults(hostname string) {
+// setIdentity derives the server names from hostname. The NetBIOS names are
+// never empty.
+func (h *NTLMAuth) setIdentity(hostname string) {
 	hostname = strings.TrimSuffix(strings.TrimSpace(hostname), ".")
 	short, domain, _ := strings.Cut(hostname, ".")
 
+	h.ServerName = strings.ToUpper(short)
+	if len(h.ServerName) > netbiosNameMaxLen {
+		h.ServerName = h.ServerName[:netbiosNameMaxLen]
+	}
 	if h.ServerName == "" {
-		h.ServerName = strings.ToUpper(short)
-		if len(h.ServerName) > netbiosNameMaxLen {
-			h.ServerName = h.ServerName[:netbiosNameMaxLen]
-		}
-		if h.ServerName == "" {
-			h.ServerName = defaultServerName
-		}
-	} else if len(h.ServerName) > netbiosNameMaxLen {
-		log.Printf("NTLM: configured server name %q is longer than %d characters; NetBIOS names are limited to %d",
-			h.ServerName, netbiosNameMaxLen, netbiosNameMaxLen)
+		h.ServerName = defaultServerName
 	}
-	if h.DomainName == "" {
-		h.DomainName = defaultDomainName
-	}
+	h.DomainName = defaultDomainName
+	h.DnsServerName = hostname
 	if h.DnsServerName == "" {
-		if hostname != "" {
-			h.DnsServerName = hostname
-		} else {
-			h.DnsServerName = strings.ToLower(h.ServerName)
-		}
+		h.DnsServerName = strings.ToLower(h.ServerName)
 	}
+	h.DnsDomainName = domain
 	if h.DnsDomainName == "" {
-		if domain != "" {
-			h.DnsDomainName = domain
-		} else {
-			h.DnsDomainName = h.DomainName
-		}
+		h.DnsDomainName = h.DomainName
 	}
 }
 
@@ -195,21 +176,15 @@ func utf16le(s string) []byte {
 	return b
 }
 
-// targetInfo builds the CHALLENGE TargetInfo AV pairs, omitting empty
-// values. MsvAvTimestamp is intentionally not sent: it makes clients send a
-// MIC, which go-ntlm cannot verify.
+// targetInfo builds the CHALLENGE TargetInfo AV pairs. MsvAvTimestamp is
+// intentionally not sent: it makes clients send a MIC, which go-ntlm cannot
+// verify.
 func (h *NTLMAuth) targetInfo() *ntlm.AvPairs {
 	pairs := new(ntlm.AvPairs)
-	add := func(id ntlm.AvPairType, value string) {
-		if value != "" {
-			pairs.AddAvPair(id, utf16le(value))
-		}
-	}
-	add(ntlm.MsvAvNbDomainName, h.DomainName)
-	add(ntlm.MsvAvNbComputerName, h.ServerName)
-	add(ntlm.MsvAvDnsDomainName, h.DnsDomainName)
-	add(ntlm.MsvAvDnsComputerName, h.DnsServerName)
-	add(ntlm.MsvAvDnsTreeName, h.DnsTreeName)
+	pairs.AddAvPair(ntlm.MsvAvNbDomainName, utf16le(h.DomainName))
+	pairs.AddAvPair(ntlm.MsvAvNbComputerName, utf16le(h.ServerName))
+	pairs.AddAvPair(ntlm.MsvAvDnsDomainName, utf16le(h.DnsDomainName))
+	pairs.AddAvPair(ntlm.MsvAvDnsComputerName, utf16le(h.DnsServerName))
 	pairs.AddAvPair(ntlm.MsvAvEOL, []byte{})
 	return pairs
 }

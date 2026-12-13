@@ -42,39 +42,10 @@ Users:
     Password: "admin_secure_password"
 ```
 
-#### Server identity (optional)
-
-During the handshake `rdpgw-auth` tells the client who it is: a NetBIOS
-computer name, a NetBIOS domain name and DNS names (the NTLM `TargetInfo`).
-Current Windows clients reject a challenge in which the NetBIOS names are
-empty, so `rdpgw-auth` always sends them. By default they are derived from the
-host name. Set them explicitly in an `Ntlm` section if the defaults are not
-suitable:
-
-```yaml
-# /etc/rdpgw-auth.yaml
-Users:
-  - Username: "alice"
-    Password: "secure_password_1"
-Ntlm:
-  ServerName: "GATEWAY1"                # NetBIOS computer name, max. 15 characters
-  DomainName: "EXAMPLE"                 # NetBIOS domain or workgroup name
-  DnsServerName: "gateway1.example.com" # DNS host name
-  DnsDomainName: "example.com"          # DNS domain name
-  DnsTreeName: "example.com"            # DNS forest name, not sent when empty
-```
-
-| Key | Default |
-|-----|---------|
-| `ServerName` | Short host name in upper case, cut to 15 characters (`RDPGW` if the host name is unknown) |
-| `DomainName` | `WORKGROUP` |
-| `DnsServerName` | Host name (lower-case `ServerName` if the host name is unknown) |
-| `DnsDomainName` | Domain part of the host name, otherwise the value of `DomainName` |
-| `DnsTreeName` | Empty (not sent) |
-
-These names only describe the server. They are not used to check passwords:
-the password check uses the user name and domain that the client sends. Users
-can type their name with or without a domain.
+During the handshake `rdpgw-auth` identifies itself with its host name and
+the workgroup `WORKGROUP`. Current Windows clients reject a handshake without
+these names. They are not used to check passwords, so users can type their
+name with or without a domain.
 
 ### 3. Start Authentication Helper
 
@@ -284,7 +255,7 @@ For production environments, consider migrating to more secure authentication me
 
 1. **Authentication Failed**: Verify username/password in configuration
 2. **"The remote server does not support the required NTLM features"** (Windows App on mobile/macOS): upgrade `rdpgw-auth` to a version with the fixes described under [Windows App](#windows-app-android-ios-ipados-and-macos)
-3. **Logon failure after Windows updates** on clients that negotiate signing: make sure `rdpgw-auth` sends non-empty NetBIOS names (the default; see [Server identity](#server-identity-optional))
+3. **Logon failure after Windows updates** on clients that negotiate signing: upgrade `rdpgw-auth`. Older versions sent empty server names, which Windows rejects since the November 2026 updates
 4. **Helper Not Running**: Check if `rdpgw-auth` process is active
 5. **Socket Errors**: Verify socket path and permissions
 

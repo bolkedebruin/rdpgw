@@ -178,12 +178,9 @@ checks passwords against that file and not against PAM.
 
 Windows with the November 2026 updates (KB5135557) rejects an NTLM
 challenge without NetBIOS computer and domain names when signing is
-negotiated. rdpgw-auth sent these names empty and now sends the host
-name and `WORKGROUP` by default. To set other names, add an `Ntlm`
-section to `rdpgw-auth.yaml`. See
-[docs/ntlm-authentication.md](docs/ntlm-authentication.md#server-identity-optional).
-These names are not used to check passwords, so existing users keep
-working.
+negotiated. rdpgw-auth sent these names empty and now sends its host name
+and `WORKGROUP`. No configuration is needed, and the names are not used to
+check passwords, so existing users keep working.
 
 # Upgrading from 1.X to 2.0
 
