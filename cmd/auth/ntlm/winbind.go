@@ -23,11 +23,17 @@ import (
 // as the handshake finishes, fails or is evicted from the session cache.
 // At most MaxHelpers processes run at the same time; a NEGOTIATE that
 // arrives while all of them are in use fails at once.
+//
+// Anonymous logons and machine accounts are rejected: before the
+// AUTHENTICATE message is passed on, and again on the name winbind
+// reports, since winbind may read the message differently than this
+// backend does.
 type WinbindBackend struct {
 	// NtlmAuthPath is the ntlm_auth binary, e.g. /usr/bin/ntlm_auth.
 	NtlmAuthPath string
 	// RequireMembershipOf is passed as --require-membership-of when
-	// non-empty (SID or DOMAIN\Group).
+	// non-empty (SID or DOMAIN\Group). The configuration requires it; the
+	// backend itself also runs without it.
 	RequireMembershipOf string
 	// Timeout bounds every single request/response exchange with ntlm_auth.
 	Timeout time.Duration
@@ -221,6 +227,15 @@ func (c *winbindContext) Authenticate(authenticate []byte) (string, bool, error)
 		return "", false, errors.New("winbind: NTLM Authenticate requires active session: first call negotiate")
 	}
 
+	fields, err := parseAuthenticateFields(authenticate)
+	if err != nil {
+		return "", false, fmt.Errorf("winbind: invalid AUTHENTICATE message: %w", err)
+	}
+	if reason := fields.rejectReason(); reason != "" {
+		log.Printf("winbind: authentication of user %q in domain %q rejected: %s", fields.user, fields.domain, reason)
+		return "", false, nil
+	}
+
 	resp, rest, err := c.exchange("KK", authenticate)
 	if err != nil {
 		return "", false, err
@@ -229,14 +244,14 @@ func (c *winbindContext) Authenticate(authenticate []byte) (string, bool, error)
 	case "AF":
 		user, err := c.b.mapUsername(rest)
 		if err != nil {
-			log.Printf("winbind: authentication rejected: %v", err)
+			log.Printf("winbind: authentication of user %q in domain %q rejected: %v", fields.user, fields.domain, err)
 			return "", false, nil
 		}
 		return user, true, nil
 	case "NA":
 		// Wrong password, unknown user, disabled account, not a member of
 		// the required group, ... winbind gives the NT_STATUS as reason.
-		log.Printf("winbind: authentication rejected: %s", rest)
+		log.Printf("winbind: authentication of user %q in domain %q rejected by winbind: %s", fields.user, fields.domain, rest)
 		return "", false, nil
 	case "BH":
 		return "", false, fmt.Errorf("winbind: ntlm_auth reported a broken helper state: %s", rest)
@@ -267,6 +282,12 @@ func (b *WinbindBackend) mapUsername(name string) (string, error) {
 			return "", fmt.Errorf("user %q belongs to domain %q, which is not in AllowedDomains", name, domain)
 		}
 		user = rest
+	}
+	if user == "" {
+		return "", fmt.Errorf("winbind reported %q, which has no user name", name)
+	}
+	if strings.HasSuffix(user, "$") {
+		return "", fmt.Errorf("user %q reported by winbind is a machine account", name)
 	}
 	if strings.ContainsAny(user, invalidAccountChars) {
 		return "", fmt.Errorf("user name %q reported by winbind is not a valid account name", name)

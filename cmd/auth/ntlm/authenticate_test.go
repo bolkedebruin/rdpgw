@@ -1,0 +1,197 @@
+package ntlm
+
+import (
+	"bytes"
+	"encoding/binary"
+	"log"
+	"os"
+	"strings"
+	"testing"
+	"unicode/utf16"
+)
+
+const negotiateOEM = 0x00000002
+
+// authenticateMessage builds an AUTHENTICATE message with the given user
+// and domain names, encoded as flags says, and an NT response of ntLength
+// bytes. The other fields are empty.
+func authenticateMessage(flags uint32, user, domain string, ntLength int) []byte {
+	encode := func(s string) []byte {
+		if flags&negotiateUnicode == 0 {
+			return []byte(s)
+		}
+		var b []byte
+		for _, u := range utf16.Encode([]rune(s)) {
+			b = binary.LittleEndian.AppendUint16(b, u)
+		}
+		return b
+	}
+	msg := make([]byte, authenticateHeaderLen)
+	copy(msg, ntlmSignature)
+	binary.LittleEndian.PutUint32(msg[8:], messageTypeAuthenticate)
+	binary.LittleEndian.PutUint32(msg[authFlagsField:], flags)
+	put := func(field int, payload []byte) {
+		binary.LittleEndian.PutUint16(msg[field:], uint16(len(payload)))
+		binary.LittleEndian.PutUint16(msg[field+2:], uint16(len(payload)))
+		binary.LittleEndian.PutUint32(msg[field+4:], uint32(len(msg)))
+		msg = append(msg, payload...)
+	}
+	put(authDomainField, encode(domain))
+	put(authUserField, encode(user))
+	put(authNtResponseField, bytes.Repeat([]byte{0xab}, ntLength))
+	return msg
+}
+
+func TestParseAuthenticateFields(t *testing.T) {
+	cases := []struct {
+		name  string
+		flags uint32
+		user  string
+	}{
+		{"unicode", negotiateUnicode, "my_username"},
+		{"unicode, non-ASCII", negotiateUnicode, "jürgen"},
+		{"OEM", negotiateOEM, "my_username"},
+		{"OEM, machine account", negotiateOEM, "ws1$"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := parseAuthenticateFields(authenticateMessage(tc.flags, tc.user, "EXAMPLE", 24))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := authenticateFields{user: tc.user, domain: "EXAMPLE", ntLength: 24}
+			if f != want {
+				t.Errorf("got %+v, want %+v", f, want)
+			}
+		})
+	}
+}
+
+func TestParseAuthenticateFieldsMalformed(t *testing.T) {
+	valid := func() []byte { return authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 24) }
+	setField := func(field int, length uint16, offset uint32) []byte {
+		msg := valid()
+		binary.LittleEndian.PutUint16(msg[field:], length)
+		binary.LittleEndian.PutUint32(msg[field+4:], offset)
+		return msg
+	}
+	cases := []struct {
+		name string
+		msg  []byte
+	}{
+		{"empty", nil},
+		{"header only up to the message type", valid()[:12]},
+		{"truncated header", valid()[:authenticateHeaderLen-1]},
+		{"truncated payload", valid()[:len(valid())-1]},
+		{"wrong signature", append([]byte("NTLMSSQ\x00"), valid()[8:]...)},
+		{"negotiate message type", func() []byte {
+			msg := valid()
+			binary.LittleEndian.PutUint32(msg[8:], messageTypeNegotiate)
+			return msg
+		}()},
+		{"user name beyond the end", setField(authUserField, 2, uint32(len(valid())))},
+		{"domain name beyond the end", setField(authDomainField, 0xffff, authenticateHeaderLen)},
+		{"NT response beyond the end", setField(authNtResponseField, 24, 0x7fffffff)},
+		// The end of the field is 1 when computed in 32 bits.
+		{"offset wrapping around", setField(authUserField, 2, 0xffffffff)},
+		{"odd UTF-16 length", setField(authUserField, 3, authenticateHeaderLen)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if f, err := parseAuthenticateFields(tc.msg); err == nil {
+				t.Errorf("expected an error, got %+v", f)
+			}
+		})
+	}
+}
+
+// helperRequests returns the codes of the requests the fake ntlm_auth has
+// received so far.
+func helperRequests(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(os.Getenv("FAKE_REQUESTS_FILE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(b))
+}
+
+func TestWinbindRejectsBeforeRelay(t *testing.T) {
+	cases := []struct {
+		name     string
+		flags    uint32
+		user     string
+		ntLength int
+	}{
+		{"anonymous", negotiateUnicode, "", 0},
+		{"empty user name", negotiateUnicode, "", 24},
+		{"empty NT response", negotiateUnicode, "my_username", 0},
+		{"machine account", negotiateUnicode, "my_username$", 24},
+		{"machine account, OEM", negotiateOEM, "my_username$", 24},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _ := newFakeWinbind(t)
+			c := b.NewContext()
+			defer c.Close()
+			if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
+				t.Fatal(err)
+			}
+			user, ok, err := c.Authenticate(authenticateMessage(tc.flags, tc.user, "EXAMPLE", tc.ntLength))
+			if err != nil || ok || user != "" {
+				t.Errorf("got user=%q ok=%v err=%v, want a rejection without error", user, ok, err)
+			}
+			if got := helperRequests(t); len(got) != 1 || got[0] != "YR" {
+				t.Errorf("ntlm_auth received %q, want only the NEGOTIATE", got)
+			}
+		})
+	}
+}
+
+func TestWinbindRelaysOEMUser(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	c := b.NewContext()
+	defer c.Close()
+	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
+		t.Fatal(err)
+	}
+	user, ok, err := c.Authenticate(authenticateMessage(negotiateOEM, "my_username", "EXAMPLE", 24))
+	if err != nil || !ok || user != "my_username" {
+		t.Errorf("got user=%q ok=%v err=%v, want my_username", user, ok, err)
+	}
+}
+
+func TestWinbindMalformedAuthenticateNotRelayed(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	c := b.NewContext()
+	defer c.Close()
+	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
+		t.Fatal(err)
+	}
+	msg := authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 24)
+	binary.LittleEndian.PutUint32(msg[authUserField+4:], 0xffffffff)
+	if _, ok, err := c.Authenticate(msg); err == nil || ok {
+		t.Errorf("got ok=%v err=%v, want an error", ok, err)
+	}
+	if got := helperRequests(t); len(got) != 1 {
+		t.Errorf("ntlm_auth received %q, want only the NEGOTIATE", got)
+	}
+}
+
+// TestWinbindRejectionLog checks that a rejection is logged with the user
+// and domain the client sent and the reason, but not the message itself.
+func TestWinbindRejectionLog(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+
+	b, _ := newFakeWinbind(t)
+	server := NewNTLMAuthWithBackend(b)
+	if res := runWinbindHandshake(t, server, "someone_else", "irrelevant"); res.Authenticated {
+		t.Fatal("expected rejection")
+	}
+	want := `winbind: authentication of user "someone_else" in domain "EXAMPLE" rejected by winbind: NT_STATUS_WRONG_PASSWORD`
+	if got := strings.TrimSpace(buf.String()); !strings.HasSuffix(got, want) || strings.Count(got, "\n") != 0 {
+		t.Errorf("log = %q, want a single line ending in %q", got, want)
+	}
+}

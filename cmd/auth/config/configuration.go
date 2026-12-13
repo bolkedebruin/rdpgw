@@ -56,7 +56,8 @@ type WinbindConfig struct {
 	// NtlmAuthPath is the path to Samba's ntlm_auth binary.
 	NtlmAuthPath string `koanf:"ntlmauthpath"`
 	// RequireMembershipOf is passed to ntlm_auth as
-	// --require-membership-of. Optional; accepts a SID or DOMAIN\Group.
+	// --require-membership-of. Required, so that only the members of a
+	// chosen group can log on; accepts a SID or DOMAIN\Group.
 	RequireMembershipOf string `koanf:"requiremembershipof"`
 	// Timeout (seconds) for a single exchange with ntlm_auth.
 	Timeout int `koanf:"timeout"`
@@ -123,6 +124,9 @@ func (c *Configuration) Validate() error {
 		}
 		if _, err := os.Stat(w.NtlmAuthPath); err != nil {
 			return fmt.Errorf("Ntlm.Winbind.NtlmAuthPath %q is not usable: %w", w.NtlmAuthPath, err)
+		}
+		if strings.TrimSpace(w.RequireMembershipOf) == "" {
+			return errors.New("Ntlm.Winbind.RequireMembershipOf must be set: name the group (SID or DOMAIN\\Group) whose members may log on")
 		}
 		if w.Timeout <= 0 {
 			return errors.New("Ntlm.Winbind.Timeout must be positive")

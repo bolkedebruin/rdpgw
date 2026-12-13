@@ -18,17 +18,18 @@ import (
 // domain. It answers YR with a fixed challenge, and KK with AF when the
 // (UTF-16LE) user name "my_username" appears in the AUTHENTICATE message,
 // NA otherwise. The name reported with AF is taken from $FAKE_AF_NAME. A
-// KK payload that decodes to "hang" makes it stall so timeouts can be
-// tested.
+// KK payload that contains "hang" makes it stall so timeouts can be
+// tested. The code of every request is appended to $FAKE_REQUESTS_FILE.
 const fakeNtlmAuth = `#!/bin/sh
 echo "$@" > "$FAKE_ARGS_FILE"
 while read -r code payload; do
+  echo "$code" >> "$FAKE_REQUESTS_FILE"
   decoded=$(printf '%s' "$payload" | base64 -d 2>/dev/null | tr -d '\000')
   case "$code" in
     YR) echo "TT $FAKE_CHALLENGE" ;;
     KK)
       case "$decoded" in
-        hang) sleep 30 ;;
+        *hang*) sleep 30 ;;
         *my_username*) printf 'AF %s\n' "$FAKE_AF_NAME" ;;
         *) echo "NA NT_STATUS_WRONG_PASSWORD" ;;
       esac ;;
@@ -49,6 +50,7 @@ func newFakeWinbind(t *testing.T) (*WinbindBackend, string) {
 	}
 	argsFile := filepath.Join(dir, "args")
 	t.Setenv("FAKE_ARGS_FILE", argsFile)
+	t.Setenv("FAKE_REQUESTS_FILE", filepath.Join(dir, "requests"))
 	t.Setenv("FAKE_AF_NAME", `EXAMPLE\my_username`)
 
 	// Produce a genuine CHALLENGE message so the go-ntlm client can
@@ -152,6 +154,12 @@ func TestWinbindAllowedDomains(t *testing.T) {
 		{"nested prefix", []string{"EXAMPLE"}, `EXAMPLE\OTHER\my_username`, ""},
 		{"empty domain", []string{"EXAMPLE"}, `\my_username`, ""},
 		{"user principal name", []string{"EXAMPLE"}, "my_username@other.test", ""},
+		// winbind has the final word on who logged on: a machine account
+		// is rejected even if the AUTHENTICATE message named a user.
+		{"machine account", []string{"EXAMPLE"}, `EXAMPLE\ws1$`, ""},
+		{"bare machine account", []string{"EXAMPLE"}, "ws1$", ""},
+		{"empty user", []string{"EXAMPLE"}, `EXAMPLE\`, ""},
+		{"empty name", []string{"EXAMPLE"}, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,7 +227,7 @@ func TestWinbindTimeout(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, ok, err := c.Authenticate([]byte("hang"))
+	_, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", 24))
 	if err == nil || ok {
 		t.Fatalf("expected a timeout error, got ok=%v err=%v", ok, err)
 	}
