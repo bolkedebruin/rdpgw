@@ -11,9 +11,12 @@ import (
 	"github.com/msteinert/pam/v2"
 	"github.com/thought-machine/go-flags"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"log"
 	"net"
 	"os"
+	"runtime/debug"
 	"syscall"
 )
 
@@ -140,9 +143,21 @@ func main() {
 	allowedUIDs := append([]int{os.Getuid()}, opts.AllowUID...)
 	listener = newGatedListener(listener, allowedUIDs, opts.AllowGID)
 
-	server := grpc.NewServer()
+	server := grpc.NewServer(grpc.UnaryInterceptor(recoverPanic))
 	db := database.NewConfig(conf.Users)
 	service := NewAuthService(opts.ServiceName, db)
 	auth.RegisterAuthenticateServer(server, service)
 	server.Serve(listener)
+}
+
+// recoverPanic answers a request that panics with an error instead of
+// letting the panic stop rdpgw-auth.
+func recoverPanic(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp interface{}, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("panic in %s: %v\n%s", info.FullMethod, r, debug.Stack())
+			err = status.Error(codes.Internal, "internal error")
+		}
+	}()
+	return handler(ctx, req)
 }
