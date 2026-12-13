@@ -2,8 +2,11 @@ package ntlm
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/md5"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"github.com/bolkedebruin/rdpgw/cmd/auth/config"
 	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
 	"github.com/bolkedebruin/rdpgw/shared/auth"
@@ -474,5 +477,55 @@ func TestNtlmAdvertisedDomainDoesNotAffectVerification(t *testing.T) {
 		if r.Authenticated {
 			t.Errorf("client domain %q: authenticated with wrong password", clientDomain)
 		}
+	}
+}
+
+// A password with characters above U+00FF is verified against the NTLMv2
+// key that Windows computes. go-ntlm's own client cannot prove this, since it
+// shares the server's encoder, so the client's NTProofStr is replaced by one
+// computed from a fixed ResponseKeyNT: NTOWFv2("User", "Pa€€word", "Domain"),
+// calculated independently with golang.org/x/crypto/md4 (MS-NLMP 3.3.2).
+func TestNtlmNonLatin1Password(t *testing.T) {
+	const responseKeyNT = "140fc47cefd35b2de07b5efdb9cef3e6"
+	db := database.NewConfig([]config.UserConfig{{Username: "User", Password: "Pa€€word"}})
+
+	for _, tc := range []struct {
+		name string
+		key  string
+		want bool
+	}{
+		{"correct key", responseKeyNT, true},
+		{"wrong key", "00000000000000000000000000000000", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := NewNTLMAuth(db, config.NtlmConfig{})
+			client := newClient("User", "Pa€€word", "Domain")
+			raw, cm := runChallenge(t, server, "U", client, nil)
+			clientChallenge, _ := ntlm.ParseChallengeMessage(raw)
+			if err := client.ProcessChallengeMessage(clientChallenge); err != nil {
+				t.Fatal(err)
+			}
+			am, err := client.GenerateAuthenticateMessage()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// NtChallengeResponse = NTProofStr (16 bytes) || blob, with
+			// NTProofStr = HMAC_MD5(ResponseKeyNT, ServerChallenge || blob).
+			nt := am.NtChallengeResponseFields.Payload
+			key, _ := hex.DecodeString(tc.key)
+			mac := hmac.New(md5.New, key)
+			mac.Write(cm.ServerChallenge)
+			mac.Write(nt[16:])
+			copy(nt[:16], mac.Sum(nil))
+
+			r, err := server.Authenticate(&auth.NtlmRequest{Session: "U", NtlmMessage: base64.StdEncoding.EncodeToString(am.Bytes())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Authenticated != tc.want {
+				t.Errorf("authenticated = %v, want %v", r.Authenticated, tc.want)
+			}
+		})
 	}
 }

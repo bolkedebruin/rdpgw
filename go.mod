@@ -58,3 +58,8 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260414002931-afd174a4e478 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+// go-ntlm encodes characters above U+00FF wrongly, which breaks NTLM logins
+// with such user names, domains or passwords. Use the fork with the fix
+// until https://github.com/m7913d/go-ntlm/pull/2 is merged and released.
+replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261213105212-c684353db3f2
