@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-const basicOffer = `Basic realm="restricted", charset="UTF-8"`
-
 func TestAuthMuxSetAuthenticate(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -20,9 +18,9 @@ func TestAuthMuxSetAuthenticate(t *testing.T) {
 	}{
 		{"NTLM, regular client", true, false, false, false, []string{"NTLM", "Negotiate"}},
 		{"NTLM, binary client", true, false, false, true, []string{"NTLM"}},
-		{"NTLM+Basic, regular client", true, true, false, false, []string{"NTLM", "Negotiate", basicOffer}},
-		{"NTLM+Basic, binary client", true, true, false, true, []string{"NTLM", basicOffer}},
-		{"Basic, binary client", false, true, false, true, []string{basicOffer}},
+		{"NTLM+Basic, regular client", true, true, false, false, []string{"NTLM", "Negotiate", BasicOffer}},
+		{"NTLM+Basic, binary client", true, true, false, true, []string{"NTLM", BasicOffer}},
+		{"Basic, binary client", false, true, false, true, []string{BasicOffer}},
 		{"Kerberos, binary client", false, false, true, true, []string{"Negotiate"}},
 	}
 	for _, tc := range cases {
@@ -32,10 +30,10 @@ func TestAuthMuxSetAuthenticate(t *testing.T) {
 				a.RegisterNTLM()
 			}
 			if tc.basic {
-				a.Register([]string{basicOffer}, nil)
+				a.RegisterBasic()
 			}
 			if tc.kerberos {
-				a.Register([]string{"Negotiate"}, nil)
+				a.RegisterKerberos()
 			}
 
 			req := httptest.NewRequest("GET", "/remoteDesktopGateway/", nil)
@@ -79,6 +77,33 @@ func TestAuthScheme(t *testing.T) {
 		}
 		if got := AuthScheme(tc.scheme)(req, nil); got != tc.want {
 			t.Errorf("AuthScheme(%q) on %q = %v, want %v", tc.scheme, tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestAuthToken(t *testing.T) {
+	cases := []struct {
+		header    string
+		scheme    string
+		wantToken string
+		wantOK    bool
+	}{
+		{"NTLM TlRMTVNTUAAB", SchemeNTLM, "TlRMTVNTUAAB", true},
+		{"NTLM  TlRMTVNTUAAB ", SchemeNTLM, "TlRMTVNTUAAB", true},
+		{"NTLM", SchemeNTLM, "", true},
+		{"Negotiate TlRMTVNTUAAB", SchemeNTLM, "", false},
+		{"Negotiate TlRMTVNTUAAB", SchemeNegotiate, "TlRMTVNTUAAB", true},
+		{"Basic dXNlcjpwYXNz", SchemeBasic, "dXNlcjpwYXNz", true},
+		{"", SchemeNTLM, "", false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest("GET", "/", nil)
+		if tc.header != "" {
+			req.Header.Set("Authorization", tc.header)
+		}
+		token, ok := authToken(req, tc.scheme)
+		if token != tc.wantToken || ok != tc.wantOK {
+			t.Errorf("authToken(%q, %q) = %q, %v; want %q, %v", tc.header, tc.scheme, token, ok, tc.wantToken, tc.wantOK)
 		}
 	}
 }

@@ -17,7 +17,7 @@ type Configuration struct {
 // NtlmConfig holds the server identity that rdpgw-auth advertises to NTLM
 // clients in the CHALLENGE message (TargetName and TargetInfo AV pairs).
 // Every field is optional; empty values are derived from the host name
-// (see ntlm.NewNTLMAuthWithConfig). These names are informational only:
+// (see ntlm.NewNTLMAuth). These names are informational only:
 // password verification uses the domain the client sends in its
 // AUTHENTICATE message, not the domain advertised here.
 type NtlmConfig struct {

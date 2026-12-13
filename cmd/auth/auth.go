@@ -42,7 +42,7 @@ var _ auth.AuthenticateServer = (*AuthServiceImpl)(nil)
 func NewAuthService(serviceName string, database database.Database, ntlmConf config.NtlmConfig) auth.AuthenticateServer {
 	s := &AuthServiceImpl{
 		serviceName: serviceName,
-		ntlm: ntlm.NewNTLMAuthWithConfig(database, ntlmConf),
+		ntlm: ntlm.NewNTLMAuth(database, ntlmConf),
 	}
 	return s
 }

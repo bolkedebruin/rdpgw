@@ -67,16 +67,9 @@ type NTLMAuth struct {
 	Database database.Database
 }
 
-// NewNTLMAuth creates an NTLM authenticator that advertises names derived
-// from the host name.
-func NewNTLMAuth(database database.Database) *NTLMAuth {
-	return NewNTLMAuthWithConfig(database, config.NtlmConfig{})
-}
-
-// NewNTLMAuthWithConfig creates an NTLM authenticator that advertises the
-// configured server identity. Empty fields get defaults derived from the
-// host name.
-func NewNTLMAuthWithConfig(database database.Database, conf config.NtlmConfig) *NTLMAuth {
+// NewNTLMAuth creates an NTLM authenticator that advertises the configured
+// server identity. Empty fields get defaults derived from the host name.
+func NewNTLMAuth(database database.Database, conf config.NtlmConfig) *NTLMAuth {
 	hostname, err := os.Hostname()
 	if err != nil {
 		hostname = ""
@@ -221,6 +214,16 @@ func (h *NTLMAuth) targetInfo() *ntlm.AvPairs {
 	return pairs
 }
 
+// AUTHENTICATE_MESSAGE layout (MS-NLMP 2.2.1.3), as used by
+// normalizeAuthenticateMessage.
+const (
+	authenticateMinLen = 64 // fixed part, up to and including the flags
+	lmLenOff           = 12 // LmChallengeResponseLen (uint16), then MaxLen (uint16)
+	lmOffOff           = 16 // LmChallengeResponseBufferOffset (uint32)
+	ntLenOff           = 20 // NtChallengeResponseLen (uint16)
+	lmV2Len            = 24 // length of an LMv2 response
+)
+
 // normalizeAuthenticateMessage works around go-ntlm rejecting an
 // AUTHENTICATE message whose LmChallengeResponse is empty. Windows App on
 // Android/iOS/macOS sends LmChallengeResponseLen == 0 with NTLMv2. When that
@@ -232,14 +235,7 @@ func (h *NTLMAuth) targetInfo() *ntlm.AvPairs {
 // MIC. Only an LM length of exactly 0 is rewritten; truncated responses of
 // 1..23 bytes are left alone and still rejected.
 func normalizeAuthenticateMessage(msg []byte) []byte {
-	const (
-		minLen   = 64
-		lmLenOff = 12
-		lmOffOff = 16
-		ntLenOff = 20
-		lmV2Len  = 24
-	)
-	if len(msg) < minLen ||
+	if len(msg) < authenticateMinLen ||
 		!bytes.Equal(msg[0:8], []byte("NTLMSSP\x00")) ||
 		binary.LittleEndian.Uint32(msg[8:12]) != 3 ||
 		binary.LittleEndian.Uint16(msg[lmLenOff:]) != 0 ||
@@ -294,11 +290,6 @@ func (c *ntlmContext) negotiate(nm *ntlm.NegotiateMessage, r *auth.NtlmResponse)
 
 	c.session = session
 	c.session.SetRequireNtHash(true)
-	c.session.SetDomainName(c.h.DomainName)
-	c.session.SetComputerName(c.h.ServerName)
-	c.session.SetDnsDomainName(c.h.DnsDomainName)
-	c.session.SetDnsComputerName(c.h.DnsServerName)
-	c.session.SetDnsTreeName(c.h.DnsTreeName)
 
 	err = c.session.ProcessNegotiateMessage(nm)
 	if err != nil {

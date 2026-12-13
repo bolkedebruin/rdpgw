@@ -68,7 +68,7 @@ Ntlm:
 |-----|---------|
 | `ServerName` | Short host name in upper case, cut to 15 characters (`RDPGW` if the host name is unknown) |
 | `DomainName` | `WORKGROUP` |
-| `DnsServerName` | Host name |
+| `DnsServerName` | Host name (lower-case `ServerName` if the host name is unknown) |
 | `DnsDomainName` | Domain part of the host name, otherwise the value of `DomainName` |
 | `DnsTreeName` | Empty (not sent) |
 

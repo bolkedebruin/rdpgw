@@ -26,11 +26,22 @@ func createTestDatabase() database.Database {
 	return config
 }
 
-func TestNtlmValidCredentials(t *testing.T) {
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "my_password", "")
+// newServer returns an NTLMAuth with the test database and default names.
+func newServer() *NTLMAuth {
+	return NewNTLMAuth(createTestDatabase(), config.NtlmConfig{})
+}
 
-	authenticateResponse := authenticate(t, &client)
+// newClient returns a go-ntlm client session for the given credentials.
+func newClient(user, password, domain string) *ntlm.V2ClientSession {
+	client := &ntlm.V2ClientSession{}
+	client.SetUserInfo(user, password, domain)
+	return client
+}
+
+func TestNtlmValidCredentials(t *testing.T) {
+	client := newClient("my_username", "my_password", "")
+
+	authenticateResponse := authenticate(t, client)
 	if !authenticateResponse.Authenticated {
 		t.Errorf("Failed to authenticate")
 		return
@@ -42,10 +53,9 @@ func TestNtlmValidCredentials(t *testing.T) {
 }
 
 func TestNtlmInvalidPassword(t *testing.T) {
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "my_invalid_password", "")
+	client := newClient("my_username", "my_invalid_password", "")
 
-	authenticateResponse := authenticate(t, &client)
+	authenticateResponse := authenticate(t, client)
 	if authenticateResponse.Authenticated {
 		t.Errorf("Authenticated with wrong password")
 		return
@@ -57,10 +67,9 @@ func TestNtlmInvalidPassword(t *testing.T) {
 }
 
 func TestNtlmInvalidUsername(t *testing.T) {
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_invalid_username", "my_password", "")
+	client := newClient("my_invalid_username", "my_password", "")
 
-	authenticateResponse := authenticate(t, &client)
+	authenticateResponse := authenticate(t, client)
 	if authenticateResponse.Authenticated {
 		t.Errorf("Authenticated with wrong password")
 		return
@@ -72,7 +81,7 @@ func TestNtlmInvalidUsername(t *testing.T) {
 }
 
 func authenticate(t *testing.T, client *ntlm.V2ClientSession) *auth.NtlmResponse {
-	server := NewNTLMAuth(createTestDatabase())
+	server := newServer()
 	r, _ := runHandshake(t, server, client, nil, nil)
 	return r
 }
@@ -85,42 +94,11 @@ func runHandshake(t *testing.T, server *NTLMAuth, client *ntlm.V2ClientSession,
 	negotiateFlags *ntlm.NegotiateFlags, mutate func(*ntlm.AuthenticateMessage)) (*auth.NtlmResponse, *ntlm.ChallengeMessage) {
 	t.Helper()
 	session := "X"
-
-	negotiate, err := client.GenerateNegotiateMessage()
-	if err != nil {
-		t.Fatalf("Could not generate negotiate message: %s", err)
-	}
-	if negotiateFlags != nil {
-		negotiate.NegotiateFlags = *negotiateFlags
-	}
-
-	negotiateRequest := &auth.NtlmRequest{}
-	negotiateRequest.Session = session
-	negotiateRequest.NtlmMessage = base64.StdEncoding.EncodeToString(negotiate.Bytes())
-	negotiateResponse, err := server.Authenticate(negotiateRequest)
-	if err != nil {
-		t.Fatalf("Could not generate challenge message: %s", err)
-	}
-	if negotiateResponse.Authenticated {
-		t.Fatalf("User should not be authenticated by after negotiate message")
-	}
-	if negotiateResponse.NtlmMessage == "" {
-		t.Fatalf("Could not generate challenge message")
-	}
-
-	decodedChallenge, err := base64.StdEncoding.DecodeString(negotiateResponse.NtlmMessage)
-	if err != nil {
-		t.Fatalf("Challenge should be base64 encoded: %s", err)
-	}
-
-	challenge, err := ntlm.ParseChallengeMessage(decodedChallenge)
-	if err != nil {
-		t.Fatalf("Invalid challenge message generated: %s", err)
-	}
+	rawChallenge, challenge := runChallenge(t, server, session, client, negotiateFlags)
 
 	// The client mutates TargetInfo while computing its response; hand it a
 	// separately parsed copy so the returned challenge stays pristine.
-	clientChallenge, _ := ntlm.ParseChallengeMessage(decodedChallenge)
+	clientChallenge, _ := ntlm.ParseChallengeMessage(rawChallenge)
 	if err := client.ProcessChallengeMessage(clientChallenge); err != nil {
 		t.Fatalf("Client could not process challenge: %s", err)
 	}
@@ -145,6 +123,43 @@ func runHandshake(t *testing.T, server *NTLMAuth, client *ntlm.V2ClientSession,
 	return authenticateResponse, challenge
 }
 
+// runChallenge sends the client's NEGOTIATE message to server and returns
+// the raw and the parsed CHALLENGE. negotiateFlags, if non-nil, overrides
+// the client's NEGOTIATE flags.
+func runChallenge(t *testing.T, server *NTLMAuth, session string, client *ntlm.V2ClientSession,
+	negotiateFlags *ntlm.NegotiateFlags) ([]byte, *ntlm.ChallengeMessage) {
+	t.Helper()
+	negotiate, err := client.GenerateNegotiateMessage()
+	if err != nil {
+		t.Fatalf("Could not generate negotiate message: %s", err)
+	}
+	if negotiateFlags != nil {
+		negotiate.NegotiateFlags = *negotiateFlags
+	}
+
+	negotiateRequest := &auth.NtlmRequest{Session: session, NtlmMessage: base64.StdEncoding.EncodeToString(negotiate.Bytes())}
+	negotiateResponse, err := server.Authenticate(negotiateRequest)
+	if err != nil {
+		t.Fatalf("Could not generate challenge message: %s", err)
+	}
+	if negotiateResponse.Authenticated {
+		t.Fatalf("User should not be authenticated by after negotiate message")
+	}
+	if negotiateResponse.NtlmMessage == "" {
+		t.Fatalf("Could not generate challenge message")
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(negotiateResponse.NtlmMessage)
+	if err != nil {
+		t.Fatalf("Challenge should be base64 encoded: %s", err)
+	}
+	challenge, err := ntlm.ParseChallengeMessage(raw)
+	if err != nil {
+		t.Fatalf("Invalid challenge message generated: %s", err)
+	}
+	return raw, challenge
+}
+
 func TestInvalidBase64(t *testing.T) {
 	testInvalidDataBase(t, "X", "X") // not valid base64
 }
@@ -162,8 +177,7 @@ func TestEmptySession(t *testing.T) {
 }
 
 func testInvalidDataBase(t *testing.T, session string, data string) {
-	database := createTestDatabase()
-	server := NewNTLMAuth(database)
+	server := newServer()
 
 	request := &auth.NtlmRequest{}
 	request.Session = session
@@ -206,7 +220,7 @@ func avString(pairs *ntlm.AvPairs, id ntlm.AvPairType) (string, bool) {
 	if p == nil {
 		return "", false
 	}
-	return utf16leDecode(p.Value), true
+	return p.UnicodeStringValue(), true
 }
 
 func TestChallengeFlags(t *testing.T) {
@@ -220,11 +234,10 @@ func TestChallengeFlags(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			server := NewNTLMAuth(createTestDatabase())
-			client := ntlm.V2ClientSession{}
-			client.SetUserInfo("my_username", "my_password", "")
+			server := newServer()
+			client := newClient("my_username", "my_password", "")
 			flags := tc.client
-			r, cm := runHandshake(t, server, &client, &flags, nil)
+			r, cm := runHandshake(t, server, client, &flags, nil)
 			if !r.Authenticated {
 				t.Errorf("Failed to authenticate with client flags %#08x", uint32(tc.client))
 			}
@@ -267,10 +280,9 @@ func TestChallengeFlags(t *testing.T) {
 }
 
 func TestChallengeTargetInfoDefaults(t *testing.T) {
-	server := NewNTLMAuth(createTestDatabase())
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "my_password", "")
-	_, cm := runHandshake(t, server, &client, nil, nil)
+	server := newServer()
+	client := newClient("my_username", "my_password", "")
+	_, cm := runHandshake(t, server, client, nil, nil)
 
 	for _, id := range []ntlm.AvPairType{ntlm.MsvAvNbComputerName, ntlm.MsvAvNbDomainName, ntlm.MsvAvDnsComputerName, ntlm.MsvAvDnsDomainName} {
 		v, ok := avString(cm.TargetInfo, id)
@@ -278,7 +290,7 @@ func TestChallengeTargetInfoDefaults(t *testing.T) {
 			t.Errorf("TargetInfo AV pair %d must be present and non-empty, got %q", id, v)
 		}
 	}
-	if v, _ := avString(cm.TargetInfo, ntlm.MsvAvNbComputerName); len(v) > 15 {
+	if v, _ := avString(cm.TargetInfo, ntlm.MsvAvNbComputerName); len(v) > netbiosNameMaxLen {
 		t.Errorf("NetBIOS computer name %q longer than 15 characters", v)
 	}
 	if cm.TargetInfo.Find(ntlm.MsvAvTimestamp) != nil {
@@ -309,10 +321,9 @@ func TestChallengeTargetInfoConfigured(t *testing.T) {
 		DnsDomainName: "example.com",
 		DnsTreeName:   "forest.example.com",
 	}
-	server := NewNTLMAuthWithConfig(createTestDatabase(), conf)
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "my_password", "")
-	r, cm := runHandshake(t, server, &client, nil, nil)
+	server := NewNTLMAuth(createTestDatabase(), conf)
+	client := newClient("my_username", "my_password", "")
+	r, cm := runHandshake(t, server, client, nil, nil)
 	if !r.Authenticated {
 		t.Errorf("Failed to authenticate")
 	}
@@ -370,33 +381,24 @@ func emptyLmResponse(am *ntlm.AuthenticateMessage) {
 }
 
 func TestNtlmZeroLengthLmResponse(t *testing.T) {
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "my_password", "")
-	r, _ := runHandshake(t, NewNTLMAuth(createTestDatabase()), &client, nil, emptyLmResponse)
+	client := newClient("my_username", "my_password", "")
+	r, _ := runHandshake(t, newServer(), client, nil, emptyLmResponse)
 	if !r.Authenticated || r.Username != "my_username" {
 		t.Errorf("Failed to authenticate with zero-length LM response")
 	}
 
-	client = ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "my_invalid_password", "")
-	r, _ = runHandshake(t, NewNTLMAuth(createTestDatabase()), &client, nil, emptyLmResponse)
+	client = newClient("my_username", "my_invalid_password", "")
+	r, _ = runHandshake(t, newServer(), client, nil, emptyLmResponse)
 	if r.Authenticated || r.Username != "" {
 		t.Errorf("Authenticated with wrong password and zero-length LM response")
 	}
 }
 
 func TestNormalizeAuthenticateMessage(t *testing.T) {
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "my_password", "")
-	nm, _ := client.GenerateNegotiateMessage()
-	server := NewNTLMAuth(createTestDatabase())
-	resp, err := server.Authenticate(&auth.NtlmRequest{Session: "N", NtlmMessage: base64.StdEncoding.EncodeToString(nm.Bytes())})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := base64.StdEncoding.DecodeString(resp.NtlmMessage)
-	cm, _ := ntlm.ParseChallengeMessage(raw)
+	client := newClient("my_username", "my_password", "")
+	_, cm := runChallenge(t, newServer(), "N", client, nil)
 	client.ProcessChallengeMessage(cm)
+	nm, _ := client.GenerateNegotiateMessage()
 
 	build := func(lmLen int) []byte {
 		am, _ := client.GenerateAuthenticateMessage()
@@ -407,16 +409,16 @@ func TestNormalizeAuthenticateMessage(t *testing.T) {
 	// Exactly zero: rewritten to a 24-byte zero LM response at the end.
 	in := build(0)
 	out := normalizeAuthenticateMessage(in)
-	if len(out) != len(in)+24 {
-		t.Fatalf("normalized length %d, want %d", len(out), len(in)+24)
+	if len(out) != len(in)+lmV2Len {
+		t.Fatalf("normalized length %d, want %d", len(out), len(in)+lmV2Len)
 	}
-	if binary.LittleEndian.Uint16(out[12:]) != 24 || binary.LittleEndian.Uint16(out[14:]) != 24 || binary.LittleEndian.Uint32(out[16:]) != uint32(len(in)) {
+	if binary.LittleEndian.Uint16(out[lmLenOff:]) != lmV2Len || binary.LittleEndian.Uint16(out[lmLenOff+2:]) != lmV2Len || binary.LittleEndian.Uint32(out[lmOffOff:]) != uint32(len(in)) {
 		t.Errorf("LM payload header not rewritten correctly")
 	}
-	if !bytes.Equal(out[len(in):], make([]byte, 24)) {
+	if !bytes.Equal(out[len(in):], make([]byte, lmV2Len)) {
 		t.Errorf("appended LM response must be zero")
 	}
-	if binary.LittleEndian.Uint16(in[12:]) != 0 {
+	if binary.LittleEndian.Uint16(in[lmLenOff:]) != 0 {
 		t.Errorf("input must not be modified")
 	}
 	am, err := ntlm.ParseAuthenticateMessage(out, 2)
@@ -431,25 +433,25 @@ func TestNormalizeAuthenticateMessage(t *testing.T) {
 	}
 
 	// Truncated LM responses (1..23 bytes) are left alone.
-	for _, n := range []int{1, 23} {
+	for _, n := range []int{1, lmV2Len - 1} {
 		in := build(n)
 		if out := normalizeAuthenticateMessage(in); !bytes.Equal(out, in) {
 			t.Errorf("LM length %d must not be rewritten", n)
 		}
 	}
 	// A normal 24-byte LM response is left alone.
-	if in := build(24); !bytes.Equal(normalizeAuthenticateMessage(in), in) {
+	if in := build(lmV2Len); !bytes.Equal(normalizeAuthenticateMessage(in), in) {
 		t.Errorf("LM length 24 must not be rewritten")
 	}
 	// Other message types, short messages and empty NT responses are left alone.
 	if in := nm.Bytes(); !bytes.Equal(normalizeAuthenticateMessage(in), in) {
 		t.Errorf("NEGOTIATE message must not be rewritten")
 	}
-	if in := build(0)[:63]; !bytes.Equal(normalizeAuthenticateMessage(in), in) {
+	if in := build(0)[:authenticateMinLen-1]; !bytes.Equal(normalizeAuthenticateMessage(in), in) {
 		t.Errorf("short message must not be rewritten")
 	}
 	noNt := build(0)
-	binary.LittleEndian.PutUint16(noNt[20:], 0)
+	binary.LittleEndian.PutUint16(noNt[ntLenOff:], 0)
 	if !bytes.Equal(normalizeAuthenticateMessage(noNt), noNt) {
 		t.Errorf("message without NT response must not be rewritten")
 	}
@@ -459,18 +461,16 @@ func TestNormalizeAuthenticateMessage(t *testing.T) {
 // message, so the advertised domain does not affect password verification.
 func TestNtlmAdvertisedDomainDoesNotAffectVerification(t *testing.T) {
 	for _, clientDomain := range []string{"", "CORP", "SOMETHINGELSE"} {
-		server := NewNTLMAuthWithConfig(createTestDatabase(), config.NtlmConfig{DomainName: "CORP", DnsDomainName: "corp.example"})
-		client := ntlm.V2ClientSession{}
-		client.SetUserInfo("my_username", "my_password", clientDomain)
-		r, _ := runHandshake(t, server, &client, nil, nil)
+		server := NewNTLMAuth(createTestDatabase(), config.NtlmConfig{DomainName: "CORP", DnsDomainName: "corp.example"})
+		client := newClient("my_username", "my_password", clientDomain)
+		r, _ := runHandshake(t, server, client, nil, nil)
 		if !r.Authenticated {
 			t.Errorf("client domain %q: failed to authenticate", clientDomain)
 		}
 
-		server = NewNTLMAuthWithConfig(createTestDatabase(), config.NtlmConfig{DomainName: "CORP"})
-		client = ntlm.V2ClientSession{}
-		client.SetUserInfo("my_username", "my_invalid_password", clientDomain)
-		r, _ = runHandshake(t, server, &client, nil, nil)
+		server = NewNTLMAuth(createTestDatabase(), config.NtlmConfig{DomainName: "CORP"})
+		client = newClient("my_username", "my_invalid_password", clientDomain)
+		r, _ = runHandshake(t, server, client, nil, nil)
 		if r.Authenticated {
 			t.Errorf("client domain %q: authenticated with wrong password", clientDomain)
 		}

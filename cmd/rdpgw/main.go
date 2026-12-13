@@ -299,19 +299,19 @@ func main() {
 	// ntlm
 	if conf.Server.NtlmEnabled() {
 		log.Printf("enabling NTLM authentication")
-		ntlm := web.NTLMAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout}
+		ntlm := web.NTLMAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout, Unauthorized: auth.SetAuthenticate}
 		ntlmHandler := ntlm.NTLMAuth(gw.HandleGatewayProtocol)
-		rdp.NewRoute().MatcherFunc(web.AuthScheme("NTLM")).HandlerFunc(ntlmHandler)
-		rdp.NewRoute().MatcherFunc(web.AuthScheme("Negotiate")).HandlerFunc(ntlmHandler)
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNTLM)).HandlerFunc(ntlmHandler)
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNegotiate)).HandlerFunc(ntlmHandler)
 		auth.RegisterNTLM()
 	}
 
 	// basic auth
 	if conf.Server.BasicAuthEnabled() {
 		log.Printf("enabling basic authentication")
-		q := web.BasicAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout}
-		rdp.NewRoute().MatcherFunc(web.AuthScheme("Basic")).HandlerFunc(q.BasicAuth(gw.HandleGatewayProtocol))
-		auth.Register([]string{`Basic realm="restricted", charset="UTF-8"`}, nil)
+		q := web.BasicAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout, Unauthorized: auth.SetAuthenticate}
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeBasic)).HandlerFunc(q.BasicAuth(gw.HandleGatewayProtocol))
+		auth.RegisterBasic()
 	}
 
 	// spnego / kerberos
@@ -321,7 +321,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("Cannot load keytab: %s", err)
 		}
-		rdp.NewRoute().MatcherFunc(web.AuthScheme("Negotiate")).Handler(
+		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNegotiate)).Handler(
 			spnego.SPNEGOKRB5Authenticate(web.TransposeSPNEGOContext(http.HandlerFunc(gw.HandleGatewayProtocol)),
 				keytab,
 				service.Logger(log.Default())))
@@ -329,7 +329,7 @@ func main() {
 		// kdcproxy
 		k := kdcproxy.InitKdcProxy(conf.Kerberos.Krb5Conf)
 		r.HandleFunc(kdcProxyEndPoint, k.Handler).Methods("POST")
-		auth.Register([]string{"Negotiate"}, nil)
+		auth.RegisterKerberos()
 	}
 
 	// setup server
