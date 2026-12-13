@@ -10,6 +10,8 @@ RDPGW supports Kerberos authentication via SPNEGO for seamless integration with 
 
 **⚠️ Error Messages**: Kerberos errors are not always descriptive. This documentation provides configuration guidance, but detailed Kerberos troubleshooting is beyond scope.
 
+**⚠️ Not combinable with NTLM**: Kerberos and NTLM both use the `Negotiate` authentication scheme, so they cannot be enabled together. rdpgw refuses to start when `Authentication` contains both `kerberos` and `ntlm`. Kerberos can be combined with `local` (Basic) authentication.
+
 ## Prerequisites
 
 - Valid Kerberos environment (KDC/Active Directory)

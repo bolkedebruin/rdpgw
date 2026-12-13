@@ -300,18 +300,17 @@ func main() {
 	if conf.Server.NtlmEnabled() {
 		log.Printf("enabling NTLM authentication")
 		ntlm := web.NTLMAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout}
-		rdp.NewRoute().HeadersRegexp("Authorization", "NTLM").HandlerFunc(ntlm.NTLMAuth(gw.HandleGatewayProtocol))
-		rdp.NewRoute().HeadersRegexp("Authorization", "Negotiate").HandlerFunc(ntlm.NTLMAuth(gw.HandleGatewayProtocol))
-		auth.Register([]string{`NTLM`, `Negotiate`}, func(r *http.Request) bool {
-			return r.Header.Get("Sec-WebSocket-Protocol") != "binary" // rdp client for ios is incompatible with this NTLM method.
-		})
+		ntlmHandler := ntlm.NTLMAuth(gw.HandleGatewayProtocol)
+		rdp.NewRoute().MatcherFunc(web.AuthScheme("NTLM")).HandlerFunc(ntlmHandler)
+		rdp.NewRoute().MatcherFunc(web.AuthScheme("Negotiate")).HandlerFunc(ntlmHandler)
+		auth.RegisterNTLM()
 	}
 
 	// basic auth
 	if conf.Server.BasicAuthEnabled() {
 		log.Printf("enabling basic authentication")
 		q := web.BasicAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout}
-		rdp.NewRoute().HeadersRegexp("Authorization", "Basic").HandlerFunc(q.BasicAuth(gw.HandleGatewayProtocol))
+		rdp.NewRoute().MatcherFunc(web.AuthScheme("Basic")).HandlerFunc(q.BasicAuth(gw.HandleGatewayProtocol))
 		auth.Register([]string{`Basic realm="restricted", charset="UTF-8"`}, nil)
 	}
 
@@ -322,7 +321,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("Cannot load keytab: %s", err)
 		}
-		rdp.NewRoute().HeadersRegexp("Authorization", "Negotiate").Handler(
+		rdp.NewRoute().MatcherFunc(web.AuthScheme("Negotiate")).Handler(
 			spnego.SPNEGOKRB5Authenticate(web.TransposeSPNEGOContext(http.HandlerFunc(gw.HandleGatewayProtocol)),
 				keytab,
 				service.Logger(log.Default())))

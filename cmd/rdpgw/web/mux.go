@@ -1,8 +1,10 @@
 package web
 
 import (
-	"github.com/gorilla/mux"
 	"net/http"
+	"strings"
+
+	"github.com/gorilla/mux"
 )
 
 type AuthHeader struct {
@@ -40,4 +42,28 @@ func (a *AuthMux) SetAuthenticate(w http.ResponseWriter, r *http.Request) {
 
 func NoAuthz(r *http.Request, rm *mux.RouteMatch) bool {
 	return r.Header.Get("Authorization") == ""
+}
+
+// isWindowsAppClient reports whether the request comes from the Windows App
+// (iOS, Android, macOS), which always connects with
+// Sec-WebSocket-Protocol: binary.
+func isWindowsAppClient(r *http.Request) bool {
+	return r.Header.Get("Sec-WebSocket-Protocol") == "binary"
+}
+
+// RegisterNTLM registers the NTLM authentication offers. The Windows App is
+// offered plain NTLM only; other clients get both NTLM and Negotiate.
+func (a *AuthMux) RegisterNTLM() {
+	a.Register([]string{`NTLM`, `Negotiate`}, func(r *http.Request) bool { return !isWindowsAppClient(r) })
+	a.Register([]string{`NTLM`}, isWindowsAppClient)
+}
+
+// AuthScheme matches requests whose Authorization header uses the given
+// scheme, e.g. "NTLM <token>". Only the scheme name is compared, so a token
+// that happens to contain another scheme's name does not match.
+func AuthScheme(scheme string) mux.MatcherFunc {
+	return func(r *http.Request, _ *mux.RouteMatch) bool {
+		h := r.Header.Get("Authorization")
+		return h == scheme || strings.HasPrefix(h, scheme+" ")
+	}
 }
