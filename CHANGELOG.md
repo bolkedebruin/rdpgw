@@ -15,6 +15,10 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
   The configuration reference (`docs/configuration.md`) is generated from the code.
 - The NTLM documentation says that Microsoft deprecated NTLM. rdpgw keeps NTLM for clients that cannot use Kerberos.
 
+### Fixed
+
+- With `Server.HostSelection: unsigned`, a `host` query parameter with the user name filled in now matches a `Server.Hosts` entry that contains `{{ preferred_username }}`. (#222)
+
 ## [3.1.5] - 2026-12-14
 
 ### Fixed
