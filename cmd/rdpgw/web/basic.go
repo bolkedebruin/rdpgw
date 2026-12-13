@@ -19,6 +19,10 @@ const (
 type BasicAuthHandler struct {
 	SocketAddress string
 	Timeout       int
+	// Unauthorized answers a request that needs (new) credentials with a 401
+	// listing the enabled authentication methods. Required: set it to
+	// AuthMux.SetAuthenticate so the offers match those of the initial 401.
+	Unauthorized http.HandlerFunc
 }
 
 func (h *BasicAuthHandler) BasicAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -39,12 +43,9 @@ func (h *BasicAuthHandler) BasicAuth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		// If the Authentication header is not present, is invalid, or the
-		// username or password is wrong, then set a WWW-Authenticate
-		// header to inform the client that we expect them to use basic
-		// authentication and send a 401 Unauthorized response.
-		w.Header().Add("WWW-Authenticate", `Basic realm="restricted", charset="UTF-8"`)
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		// The Authorization header is missing or invalid, or the login
+		// failed: answer 401 with the enabled authentication methods.
+		h.Unauthorized(w, r)
 	}
 }
 

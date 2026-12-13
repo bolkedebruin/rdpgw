@@ -58,3 +58,13 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260414002931-afd174a4e478 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+// Use the fork (branch rdpgw) until these go-ntlm fixes are merged and
+// released:
+// - https://github.com/m7913d/go-ntlm/pull/2: characters above U+00FF broke
+//   NTLM logins with such user names, domains or passwords.
+// - https://github.com/m7913d/go-ntlm/pull/4: an empty LM response, as sent
+//   by the Windows App, was rejected.
+// - https://github.com/m7913d/go-ntlm/pull/6: the CHALLENGE ignored the
+//   client's flags and sent DATAGRAM, which the Windows App rejects.
+replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261213112904-9711285cf71b

@@ -6,7 +6,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
@@ -15,28 +14,25 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-type ntlmAuthMode uint32
-const (
-        authNone ntlmAuthMode = iota
-        authNTLM
-        authNegotiate
-)
-
 type NTLMAuthHandler struct {
 	SocketAddress string
 	Timeout       int
+	// Unauthorized answers a request that needs (new) credentials with a 401
+	// listing the enabled authentication methods. Required: set it to
+	// AuthMux.SetAuthenticate so the offers match those of the initial 401.
+	Unauthorized http.HandlerFunc
 }
 
 func (h *NTLMAuthHandler) NTLMAuth(next http.HandlerFunc) http.HandlerFunc {
-        return func(w http.ResponseWriter, r *http.Request) {
-		authPayload, authMode, err := h.getAuthPayload(r)
-                if err != nil {
-                        log.Printf("Failed parsing auth header: %s", err)
-			h.requestAuthenticate(w)
-                        return
+	return func(w http.ResponseWriter, r *http.Request) {
+		scheme, token, err := ntlmToken(r)
+		if err != nil {
+			log.Printf("Failed parsing auth header: %s", err)
+			h.Unauthorized(w, r)
+			return
 		}
 
-		authenticated, username := h.authenticate(w, r, authPayload, authMode)
+		authenticated, username := h.authenticate(w, r, scheme, token)
 
 		if authenticated {
 			log.Printf("NTLM: User %s authenticated", username)
@@ -46,39 +42,21 @@ func (h *NTLMAuthHandler) NTLMAuth(next http.HandlerFunc) http.HandlerFunc {
 			id.SetAuthTime(time.Now())
 			next.ServeHTTP(w, identity.AddToRequestCtx(id, r))
 		}
-        }
+	}
 }
 
-func (h *NTLMAuthHandler) getAuthPayload(r *http.Request) (payload string, authMode ntlmAuthMode, err error) {
-	authorisationEncoded := r.Header.Get("Authorization")
-	const ntlmPrefix = "NTLM "
-	const negotiatePrefix = "Negotiate "
-	if strings.HasPrefix(authorisationEncoded, ntlmPrefix) {
-		return authorisationEncoded[len(ntlmPrefix):], authNTLM, nil
+// ntlmToken returns the scheme (NTLM or Negotiate) and the NTLM message of
+// the request's Authorization header.
+func ntlmToken(r *http.Request) (scheme string, token string, err error) {
+	for _, scheme := range []string{SchemeNTLM, SchemeNegotiate} {
+		if token, ok := authToken(r, scheme); ok && token != "" {
+			return scheme, token, nil
+		}
 	}
-	if strings.HasPrefix(authorisationEncoded, negotiatePrefix) {
-		return authorisationEncoded[len(negotiatePrefix):], authNegotiate, nil
-	}
-	return "", authNone, errors.New("Invalid NTLM Authorisation header")
+	return "", "", errors.New("Invalid NTLM Authorisation header")
 }
 
-func (h *NTLMAuthHandler) requestAuthenticate (w http.ResponseWriter) {
-	w.Header().Add("WWW-Authenticate", `NTLM`)
-	w.Header().Add("WWW-Authenticate", `Negotiate`)
-	http.Error(w, "Unauthorized", http.StatusUnauthorized)
-}
-
-func (h *NTLMAuthHandler) getAuthPrefix (authMode ntlmAuthMode) (prefix string) {
-	if authMode == authNTLM {
-		return "NTLM "
-	}
-	if authMode == authNegotiate {
-		return "Negotiate "
-	}
-	return ""
-}
-
-func (h *NTLMAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, authorisationEncoded string, authMode ntlmAuthMode) (authenticated bool, username string) {
+func (h *NTLMAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, scheme string, authorisationEncoded string) (authenticated bool, username string) {
 	if h.SocketAddress == "" {
 		return false, ""
 	}
@@ -110,13 +88,13 @@ func (h *NTLMAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, a
 
 	if res.NtlmMessage != "" {
 		log.Printf("Sending NTLM challenge")
-		w.Header().Add("WWW-Authenticate", h.getAuthPrefix(authMode)+res.NtlmMessage)
+		w.Header().Add("WWW-Authenticate", scheme+" "+res.NtlmMessage)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return false, ""
 	}
 
 	if !res.Authenticated {
-		h.requestAuthenticate(w)
+		h.Unauthorized(w, r)
 		return false, ""
 	}
 

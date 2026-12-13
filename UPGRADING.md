@@ -1,5 +1,26 @@
 # Upgrading
 
+## Upgrading from 3.0 to 3.1
+
+### The Windows App is now offered NTLM
+
+The Windows App (iOS, Android, macOS) was not offered NTLM, because its
+NTLM handshake failed against rdpgw-auth. When `local` was also enabled,
+it fell back to Basic authentication. NTLM now works for these clients,
+so they are offered it and will usually pick NTLM over Basic.
+
+If you enable both `ntlm` and `local`, make sure the users who connect
+with the Windows App are listed in `rdpgw-auth.yaml`, because NTLM
+checks passwords against that file and not against PAM.
+
+### rdpgw-auth sends server names in the NTLM challenge
+
+Windows with the November 2026 updates (KB5135557) rejects an NTLM
+challenge without NetBIOS computer and domain names when signing is
+negotiated. rdpgw-auth sent these names empty and now sends its host name
+and `WORKGROUP`. No configuration is needed, and the names are not used to
+check passwords, so existing users keep working.
+
 ## Upgrading from 2.X to 3.0
 
 ### Building from source requires Go 1.26

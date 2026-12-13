@@ -42,6 +42,11 @@ Users:
     Password: "admin_secure_password"
 ```
 
+During the handshake `rdpgw-auth` identifies itself with its host name and
+the workgroup `WORKGROUP`. Current Windows clients reject a handshake without
+these names. They are not used to check passwords, so users can type their
+name with or without a domain.
+
 ### 3. Start Authentication Helper
 
 Run the `rdpgw-auth` helper with NTLM configuration:
@@ -169,6 +174,24 @@ NTLM authentication works seamlessly with the default Windows Remote Desktop cli
 2. Save gateway credentials when prompted
 3. Connect using domain credentials or local accounts
 
+### Windows App (Android, iOS, iPadOS and macOS)
+
+The Windows App (formerly Microsoft Remote Desktop) on mobile platforms and
+macOS can use NTLM gateway authentication. These clients connect with
+`Sec-WebSocket-Protocol: binary`, and the gateway offers them only
+`WWW-Authenticate: NTLM` (no `Negotiate`). Other clients get both `NTLM` and
+`Negotiate`. If Basic authentication is also enabled, its offer follows the
+NTLM offers.
+
+`rdpgw-auth` supports the way these clients negotiate:
+
+- The challenge only offers features that the client asks for and never offers
+  connectionless (datagram) NTLM. Earlier versions offered it, and the client
+  failed with "the remote server does not support the required NTLM features".
+- The client sends an empty LM response. Earlier versions rejected this
+  message. The LM response is not used to check the password, because
+  `rdpgw-auth` only accepts the NTLMv2 response.
+
 ### Alternative Clients
 
 NTLM is widely supported across RDP clients:
@@ -231,8 +254,10 @@ For production environments, consider migrating to more secure authentication me
 ### Common Issues
 
 1. **Authentication Failed**: Verify username/password in configuration
-2. **Helper Not Running**: Check if `rdpgw-auth` process is active
-3. **Socket Errors**: Verify socket path and permissions
+2. **"The remote server does not support the required NTLM features"** (Windows App on mobile/macOS): upgrade `rdpgw-auth` to a version with the fixes described under [Windows App](#windows-app-android-ios-ipados-and-macos)
+3. **Logon failure after Windows updates** on clients that negotiate signing: upgrade `rdpgw-auth`. Older versions sent empty server names, which Windows rejects since the November 2026 updates
+4. **Helper Not Running**: Check if `rdpgw-auth` process is active
+5. **Socket Errors**: Verify socket path and permissions
 
 ### Debug Commands
 
