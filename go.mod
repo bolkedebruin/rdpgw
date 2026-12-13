@@ -65,4 +65,6 @@ require (
 //   NTLM logins with such user names, domains or passwords.
 // - https://github.com/m7913d/go-ntlm/pull/4: an empty LM response, as sent
 //   by the Windows App, was rejected.
-replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261213111708-6e59a53a44a9
+// - https://github.com/m7913d/go-ntlm/pull/6: the CHALLENGE ignored the
+//   client's flags and sent DATAGRAM, which the Windows App rejects.
+replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261213112904-9711285cf71b

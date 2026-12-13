@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/md5"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"github.com/bolkedebruin/rdpgw/cmd/auth/config"
 	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
@@ -12,7 +11,6 @@ import (
 	"github.com/m7913d/go-ntlm/ntlm"
 	"log"
 	"testing"
-	"unicode/utf16"
 )
 
 func createTestDatabase() database.Database {
@@ -253,77 +251,40 @@ var windowsServerFlags = flags(
 	ntlm.NTLMSSP_NEGOTIATE_56,
 )
 
-func utf16leDecode(b []byte) string {
-	u := make([]uint16, len(b)/2)
-	for i := range u {
-		u[i] = binary.LittleEndian.Uint16(b[i*2:])
-	}
-	return string(utf16.Decode(u))
-}
-
-func avString(pairs *ntlm.AvPairs, id ntlm.AvPairType) (string, bool) {
-	p := pairs.Find(id)
-	if p == nil {
-		return "", false
-	}
-	return p.UnicodeStringValue(), true
-}
-
+// TestChallengeFlags checks the CHALLENGE rdpgw-auth sends. go-ntlm computes
+// the flags from the client's NEGOTIATE flags; this guards that rdpgw-auth
+// uses a go-ntlm that does.
 func TestChallengeFlags(t *testing.T) {
 	cases := []struct {
 		name   string
 		client ntlm.NegotiateFlags
+		want   ntlm.NegotiateFlags
 	}{
-		{"go-ntlm client", flagsGoNtlmClient},
-		{"no seal", flagsNoSeal},
-		{"oem only", flagsOemOnly},
+		{"go-ntlm client", flagsGoNtlmClient, windowsServerFlags},
+		{"no seal", flagsNoSeal, ntlm.NTLMSSP_NEGOTIATE_SEAL.Unset(windowsServerFlags)},
+		// This only checks the flags. go-ntlm's client always sends Unicode
+		// names, and go-ntlm's server always reads them as Unicode, so a
+		// real OEM-only client cannot log in.
+		{"oem only", flagsOemOnly, flags(
+			ntlm.NTLM_NEGOTIATE_OEM,
+			ntlm.NTLMSSP_NEGOTIATE_NTLM,
+			ntlm.NTLMSSP_NEGOTIATE_VERSION,
+			ntlm.NTLMSSP_NEGOTIATE_TARGET_INFO,
+			ntlm.NTLMSSP_TARGET_TYPE_SERVER,
+		)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			server := newServer()
 			client := newClient("my_username", "my_password", "")
-			flags := tc.client
-			r, cm := runHandshake(t, server, client, &flags, nil)
+			clientFlags := tc.client
+			r, cm := runHandshake(t, newServer(), client, &clientFlags, nil)
 			if !r.Authenticated {
 				t.Errorf("Failed to authenticate with client flags:\n%s", tc.client)
 			}
-
-			got := cm.NegotiateFlags
-			if got != challengeFlags(tc.client) {
-				t.Errorf("challenge flags:\n%s\nwant:\n%s", got, challengeFlags(tc.client))
-			}
-			for _, f := range []ntlm.NegotiateFlag{ntlm.NTLMSSP_NEGOTIATE_DATAGRAM, ntlm.NTLMSSP_NEGOTIATE_IDENTIFY, ntlm.NTLMSSP_NEGOTIATE_LM_KEY, ntlm.NTLMSSP_TARGET_TYPE_DOMAIN} {
-				if f.IsSet(got) {
-					t.Errorf("challenge must not set %s (flags:\n%s)", f, got)
-				}
-			}
-			for _, f := range []ntlm.NegotiateFlag{ntlm.NTLMSSP_NEGOTIATE_NTLM, ntlm.NTLMSSP_NEGOTIATE_TARGET_INFO, ntlm.NTLMSSP_TARGET_TYPE_SERVER} {
-				if !f.IsSet(got) {
-					t.Errorf("challenge must set %s (flags:\n%s)", f, got)
-				}
-			}
-			if ntlm.NTLMSSP_NEGOTIATE_SEAL.IsSet(got) != ntlm.NTLMSSP_NEGOTIATE_SEAL.IsSet(tc.client) {
-				t.Errorf("SEAL must be set only if the client requested it (flags:\n%s)", got)
-			}
-			unicode := ntlm.NTLMSSP_NEGOTIATE_UNICODE.IsSet(got)
-			oem := ntlm.NTLM_NEGOTIATE_OEM.IsSet(got)
-			if unicode == oem {
-				t.Errorf("exactly one of UNICODE/OEM must be set (flags:\n%s)", got)
-			}
-			if unicode != ntlm.NTLMSSP_NEGOTIATE_UNICODE.IsSet(tc.client) {
-				t.Errorf("UNICODE must follow the client (flags:\n%s)", got)
+			if cm.NegotiateFlags != tc.want {
+				t.Errorf("challenge flags:\n%s\nwant:\n%s", cm.NegotiateFlags, tc.want)
 			}
 		})
-	}
-
-	// A typical client gets the same flags a Windows server returns, and
-	// SEAL only when it asks for it.
-	if got := challengeFlags(flagsGoNtlmClient); got != windowsServerFlags {
-		t.Errorf("challenge flags for typical client:\n%s\nwant:\n%s", got, windowsServerFlags)
-	}
-	want := ntlm.NTLMSSP_NEGOTIATE_SEAL.Unset(windowsServerFlags)
-	if got := challengeFlags(flagsNoSeal); got != want {
-		t.Errorf("challenge flags without SEAL:\n%s\nwant:\n%s", got, want)
 	}
 }
 
@@ -333,12 +294,11 @@ func TestChallengeTargetInfoDefaults(t *testing.T) {
 	_, cm := runHandshake(t, server, client, nil, nil)
 
 	for _, id := range []ntlm.AvPairType{ntlm.MsvAvNbComputerName, ntlm.MsvAvNbDomainName, ntlm.MsvAvDnsComputerName, ntlm.MsvAvDnsDomainName} {
-		v, ok := avString(cm.TargetInfo, id)
-		if !ok || v == "" {
-			t.Errorf("TargetInfo AV pair %d must be present and non-empty, got %q", id, v)
+		if v := cm.TargetInfo.StringValue(id); v == "" {
+			t.Errorf("TargetInfo AV pair %d must be present and non-empty", id)
 		}
 	}
-	if v, _ := avString(cm.TargetInfo, ntlm.MsvAvNbComputerName); len(v) > netbiosNameMaxLen {
+	if v := cm.TargetInfo.StringValue(ntlm.MsvAvNbComputerName); len(v) > netbiosNameMaxLen {
 		t.Errorf("NetBIOS computer name %q longer than 15 characters", v)
 	}
 	if cm.TargetInfo.Find(ntlm.MsvAvTimestamp) != nil {
@@ -353,7 +313,7 @@ func TestChallengeTargetInfoDefaults(t *testing.T) {
 	if last.AvId != ntlm.MsvAvEOL {
 		t.Errorf("TargetInfo must end with MsvAvEOL")
 	}
-	if got := utf16leDecode(cm.TargetName.Payload); got != server.ServerName {
+	if got := cm.TargetName.String(); got != server.ServerName {
 		t.Errorf("TargetName %q, want server name %q", got, server.ServerName)
 	}
 }
@@ -466,5 +426,20 @@ func TestNtlmNonLatin1Password(t *testing.T) {
 				t.Errorf("authenticated = %v, want %v", r.Authenticated, tc.want)
 			}
 		})
+	}
+}
+
+// rdpgw-auth requires the NT response to match. A valid LMv2 response alone,
+// which go-ntlm accepts by default, must not authenticate.
+func TestNtlmRequiresNtResponse(t *testing.T) {
+	corruptNtProof := func(am *ntlm.AuthenticateMessage) {
+		nt := append([]byte(nil), am.NtChallengeResponseFields.Payload...)
+		nt[0] ^= 0xff // first byte of NTProofStr
+		am.NtChallengeResponseFields, _ = ntlm.CreateBytePayload(nt)
+	}
+	client := newClient("my_username", "my_password", "")
+	r, _ := runHandshake(t, newServer(), client, nil, corruptNtProof)
+	if r.Authenticated || r.Username != "" {
+		t.Errorf("Authenticated with a wrong NT response and a valid LM response")
 	}
 }

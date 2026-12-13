@@ -18,9 +18,8 @@ type NTLMAuthHandler struct {
 	SocketAddress string
 	Timeout       int
 	// Unauthorized answers a request that needs (new) credentials with a 401
-	// listing the enabled authentication methods. Set it to
+	// listing the enabled authentication methods. Required: set it to
 	// AuthMux.SetAuthenticate so the offers match those of the initial 401.
-	// When nil, only NTLM and Negotiate are offered.
 	Unauthorized http.HandlerFunc
 }
 
@@ -29,7 +28,7 @@ func (h *NTLMAuthHandler) NTLMAuth(next http.HandlerFunc) http.HandlerFunc {
 		scheme, token, err := ntlmToken(r)
 		if err != nil {
 			log.Printf("Failed parsing auth header: %s", err)
-			h.unauthorized(w, r)
+			h.Unauthorized(w, r)
 			return
 		}
 
@@ -55,16 +54,6 @@ func ntlmToken(r *http.Request) (scheme string, token string, err error) {
 		}
 	}
 	return "", "", errors.New("Invalid NTLM Authorisation header")
-}
-
-func (h *NTLMAuthHandler) unauthorized(w http.ResponseWriter, r *http.Request) {
-	if h.Unauthorized != nil {
-		h.Unauthorized(w, r)
-		return
-	}
-	w.Header().Add("WWW-Authenticate", SchemeNTLM)
-	w.Header().Add("WWW-Authenticate", SchemeNegotiate)
-	http.Error(w, "Unauthorized", http.StatusUnauthorized)
 }
 
 func (h *NTLMAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, scheme string, authorisationEncoded string) (authenticated bool, username string) {
@@ -105,7 +94,7 @@ func (h *NTLMAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, s
 	}
 
 	if !res.Authenticated {
-		h.unauthorized(w, r)
+		h.Unauthorized(w, r)
 		return false, ""
 	}
 

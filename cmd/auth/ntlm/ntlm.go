@@ -2,14 +2,12 @@ package ntlm
 
 import (
 	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
 	"github.com/bolkedebruin/rdpgw/shared/auth"
@@ -29,28 +27,6 @@ const (
 	// NetBIOS names are limited to 15 characters.
 	netbiosNameMaxLen = 15
 )
-
-// supportedFlags are the NEGOTIATE flags rdpgw-auth echoes back in the
-// CHALLENGE when the client asks for them. go-ntlm hardcodes its own flag set,
-// which includes NTLMSSP_NEGOTIATE_DATAGRAM (connectionless NTLM, wrong for
-// HTTP) and NTLMSSP_NEGOTIATE_IDENTIFY, and omits SEAL. Some clients (Windows
-// App on Android/iOS/macOS) reject that CHALLENGE.
-//
-// NTLMSSP_NEGOTIATE_LM_KEY is deliberately absent: it is mutually exclusive
-// with EXTENDED_SESSIONSECURITY and meaningless for NTLMv2.
-var supportedFlags = []ntlm.NegotiateFlag{
-	ntlm.NTLMSSP_NEGOTIATE_UNICODE,
-	ntlm.NTLMSSP_REQUEST_TARGET,
-	ntlm.NTLMSSP_NEGOTIATE_SIGN,
-	ntlm.NTLMSSP_NEGOTIATE_SEAL,
-	ntlm.NTLMSSP_NEGOTIATE_NTLM,
-	ntlm.NTLMSSP_NEGOTIATE_ALWAYS_SIGN,
-	ntlm.NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY,
-	ntlm.NTLMSSP_NEGOTIATE_VERSION,
-	ntlm.NTLMSSP_NEGOTIATE_128,
-	ntlm.NTLMSSP_NEGOTIATE_KEY_EXCH,
-	ntlm.NTLMSSP_NEGOTIATE_56,
-}
 
 type NTLMAuth struct {
 	contextCache *cache.Cache
@@ -144,50 +120,6 @@ func (h *NTLMAuth) removeContext(session string) {
 	h.contextCache.Delete(session)
 }
 
-// challengeFlags computes the CHALLENGE flags from the client's NEGOTIATE
-// flags: the intersection with supportedFlags, plus TARGET_INFO and
-// TARGET_TYPE_SERVER. NTLM is always set, and exactly one of UNICODE/OEM.
-// DATAGRAM and IDENTIFY are never set.
-func challengeFlags(client ntlm.NegotiateFlags) ntlm.NegotiateFlags {
-	flags := ntlm.NegotiateFlags(0)
-	for _, f := range supportedFlags {
-		if f.IsSet(client) {
-			flags = f.Set(flags)
-		}
-	}
-	if !ntlm.NTLMSSP_NEGOTIATE_UNICODE.IsSet(flags) {
-		flags = ntlm.NTLM_NEGOTIATE_OEM.Set(flags)
-	}
-	flags = ntlm.NTLMSSP_NEGOTIATE_NTLM.Set(flags)
-	flags = ntlm.NTLMSSP_NEGOTIATE_TARGET_INFO.Set(flags)
-	flags = ntlm.NTLMSSP_TARGET_TYPE_SERVER.Set(flags)
-	return flags
-}
-
-// utf16le encodes s as UTF-16 little endian, as NTLM requires for Unicode
-// strings. (go-ntlm's own helper drops the high byte of every code unit.)
-func utf16le(s string) []byte {
-	u := utf16.Encode([]rune(s))
-	b := make([]byte, len(u)*2)
-	for i, c := range u {
-		binary.LittleEndian.PutUint16(b[i*2:], c)
-	}
-	return b
-}
-
-// targetInfo builds the CHALLENGE TargetInfo AV pairs. MsvAvTimestamp is
-// intentionally not sent: it makes clients send a MIC, which go-ntlm cannot
-// verify.
-func (h *NTLMAuth) targetInfo() *ntlm.AvPairs {
-	pairs := new(ntlm.AvPairs)
-	pairs.AddAvPair(ntlm.MsvAvNbDomainName, utf16le(h.DomainName))
-	pairs.AddAvPair(ntlm.MsvAvNbComputerName, utf16le(h.ServerName))
-	pairs.AddAvPair(ntlm.MsvAvDnsDomainName, utf16le(h.DnsDomainName))
-	pairs.AddAvPair(ntlm.MsvAvDnsComputerName, utf16le(h.DnsServerName))
-	pairs.AddAvPair(ntlm.MsvAvEOL, []byte{})
-	return pairs
-}
-
 type ntlmContext struct {
 	session ntlm.ServerSession
 	h       *NTLMAuth
@@ -227,32 +159,21 @@ func (c *ntlmContext) negotiate(nm *ntlm.NegotiateMessage, r *auth.NtlmResponse)
 
 	c.session = session
 	c.session.SetRequireNtHash(true)
+	c.session.SetComputerName(c.h.ServerName)
+	c.session.SetDomainName(c.h.DomainName)
+	c.session.SetDnsComputerName(c.h.DnsServerName)
+	c.session.SetDnsDomainName(c.h.DnsDomainName)
 
 	err = c.session.ProcessNegotiateMessage(nm)
 	if err != nil {
 		return errors.New(fmt.Sprintf("Failed to process NTLM negotiate message: %s", err))
 	}
 
+	// In connection-oriented mode go-ntlm answers the client's NEGOTIATE
+	// flags and sends the names set above.
 	cm, err := c.session.GenerateChallengeMessage()
 	if err != nil {
 		return errors.New(fmt.Sprintf("Failed to generate NTLM challenge message: %s", err))
-	}
-
-	// Replace go-ntlm's hardcoded flags and TargetInfo. The session keeps
-	// a pointer to cm, and cm.Bytes() serialises from these fields.
-	// ProcessAuthenticateMessage uses the flags from the AUTHENTICATE
-	// message, not these.
-	cm.NegotiateFlags = challengeFlags(nm.NegotiateFlags)
-	cm.TargetInfo = c.h.targetInfo()
-	if ntlm.NTLMSSP_REQUEST_TARGET.IsSet(cm.NegotiateFlags) {
-		// TARGET_TYPE_SERVER: TargetName is the server's NetBIOS name.
-		var name []byte
-		if ntlm.NTLMSSP_NEGOTIATE_UNICODE.IsSet(cm.NegotiateFlags) {
-			name = utf16le(c.h.ServerName)
-		} else {
-			name = []byte(strings.ToUpper(c.h.ServerName))
-		}
-		cm.TargetName, _ = ntlm.CreateBytePayload(name)
 	}
 
 	r.NtlmMessage = base64.StdEncoding.EncodeToString(cm.Bytes())
