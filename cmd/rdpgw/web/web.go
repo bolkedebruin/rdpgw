@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/andrewheberle/rdpsign"
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/rdp"
 )
@@ -520,13 +521,15 @@ func (h *Handler) getHost(ctx context.Context, u *url.URL) (string, error) {
 // and then connect over IPv4, which the gateway refuses. A gateway name
 // for the download family keeps the client on that family.
 func (h *Handler) gatewayHostFor(clientIp string) string {
-	ip := net.ParseIP(clientIp)
-	switch {
-	case ip == nil:
-	case ip.To4() != nil && h.gatewayAddressIPv4 != nil:
-		return h.gatewayAddressIPv4.Host
-	case ip.To4() == nil && h.gatewayAddressIPv6 != nil:
-		return h.gatewayAddressIPv6.Host
+	switch clientip.FamilyOf(clientIp) {
+	case clientip.IPv4:
+		if h.gatewayAddressIPv4 != nil {
+			return h.gatewayAddressIPv4.Host
+		}
+	case clientip.IPv6:
+		if h.gatewayAddressIPv6 != nil {
+			return h.gatewayAddressIPv6.Host
+		}
 	}
 	return h.gatewayAddress.Host
 }

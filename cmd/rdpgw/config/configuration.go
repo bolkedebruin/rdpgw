@@ -348,6 +348,41 @@ func ParseGatewayAddress(address string) (*url.URL, error) {
 	return u, nil
 }
 
+// FamilyGatewayAddresses parses Server.GatewayAddressIPv4 and
+// Server.GatewayAddressIPv6, each a host name with an optional port. It
+// returns nil for an address that is not set. The addresses only apply
+// when the PAA token is bound to the client ip (Caps.TokenAuth and
+// Security.VerifyClientIp): without that binding a client that downloads
+// over IPv6 can connect over IPv4, and an IPv6-only name would only break
+// clients without a working IPv6 path. Otherwise both are nil.
+func (c *Configuration) FamilyGatewayAddresses() (v4, v6 *url.URL, err error) {
+	if v4, err = familyGatewayAddress("gatewayaddressipv4", c.Server.GatewayAddressIPv4); err != nil {
+		return nil, nil, err
+	}
+	if v6, err = familyGatewayAddress("gatewayaddressipv6", c.Server.GatewayAddressIPv6); err != nil {
+		return nil, nil, err
+	}
+	if (v4 != nil || v6 != nil) && !(c.Caps.TokenAuth && c.Security.VerifyClientIp) {
+		log.Printf("Ignoring server.gatewayaddressipv4 and server.gatewayaddressipv6: " +
+			"they only apply when caps.tokenauth and security.verifyclientip are enabled")
+		return nil, nil, nil
+	}
+	return v4, v6, nil
+}
+
+// familyGatewayAddress parses an optional per address family gateway
+// address. It returns nil when the address is not set.
+func familyGatewayAddress(key string, address string) (*url.URL, error) {
+	if address == "" {
+		return nil, nil
+	}
+	u, err := ParseGatewayAddress(address)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("server.%s: invalid gateway address %q", key, address)
+	}
+	return u, nil
+}
+
 func (s *ServerConfig) OpenIDEnabled() bool {
 	return s.matchAuth("openid")
 }

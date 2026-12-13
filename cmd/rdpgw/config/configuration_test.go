@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"testing"
 )
 
@@ -166,6 +167,7 @@ func TestHeaderConfigValidation(t *testing.T) {
 		})
 	}
 }
+
 func TestParseGatewayAddress(t *testing.T) {
 	cases := []struct {
 		in, scheme, host string
@@ -190,4 +192,50 @@ func TestParseGatewayAddress(t *testing.T) {
 	if _, err := ParseGatewayAddress("gw.example.com:port"); err == nil {
 		t.Error("ParseGatewayAddress accepted an invalid port")
 	}
+}
+
+func TestFamilyGatewayAddresses(t *testing.T) {
+	cases := []struct {
+		name           string
+		tokenAuth      bool
+		verifyClientIp bool
+		v4, v6         string
+		wantV4, wantV6 string
+		wantErr        bool
+	}{
+		{"both set", true, true, "gw4.example.com", "gw6.example.com", "gw4.example.com", "gw6.example.com", false},
+		{"only ipv6 set", true, true, "", "gw6.example.com", "", "gw6.example.com", false},
+		{"not set", true, true, "", "", "", "", false},
+		{"ip check disabled", true, false, "gw4.example.com", "gw6.example.com", "", "", false},
+		{"token auth disabled", false, true, "gw4.example.com", "gw6.example.com", "", "", false},
+		{"invalid port", true, true, "gw4.example.com:port", "", "", "", true},
+		{"no host", true, true, "", "https://", "", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var conf Configuration
+			conf.Caps.TokenAuth = tc.tokenAuth
+			conf.Security.VerifyClientIp = tc.verifyClientIp
+			conf.Server.GatewayAddressIPv4 = tc.v4
+			conf.Server.GatewayAddressIPv6 = tc.v6
+
+			v4, v6, err := conf.FamilyGatewayAddresses()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error %t", err, tc.wantErr)
+			}
+			if got := hostOf(v4); got != tc.wantV4 {
+				t.Errorf("ipv4 = %q, want %q", got, tc.wantV4)
+			}
+			if got := hostOf(v6); got != tc.wantV6 {
+				t.Errorf("ipv6 = %q, want %q", got, tc.wantV6)
+			}
+		})
+	}
+}
+
+func hostOf(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return u.Host
 }

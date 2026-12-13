@@ -160,7 +160,7 @@ Server:
  # family it downloaded the rdp file with. They only apply with Caps.TokenAuth and
  # Security.VerifyClientIp enabled. A client that downloads over IPv6 is sent to the
  # IPv6 name, so it can only connect if its rdp client also has working IPv6. The TLS
- # certificate must include these names.
+ # certificate must include these names. Give a host name, optionally with a port.
  # GatewayAddressIPv4: gw4.example.com
  # GatewayAddressIPv6: gw6.example.com
  # port to listen on (change to 80 or equivalent if not using TLS)

@@ -89,10 +89,14 @@ func main() {
 		log.Fatalf("Cannot parse server gateway address %s due to %s", conf.Server.GatewayAddress, err)
 	}
 	url.Path = "callback"
-	gatewayIPv4, gatewayIPv6 := familyGatewayAddresses(conf)
+	gatewayIPv4, gatewayIPv6, err := conf.FamilyGatewayAddresses()
+	if err != nil {
+		log.Fatalf("%s", err)
+	}
 
 	// set security options
 	security.VerifyClientIP = conf.Security.VerifyClientIp
+	security.FamilyGatewayAddresses = gatewayIPv4 != nil || gatewayIPv6 != nil
 	security.SigningKey = []byte(conf.Security.PAATokenSigningKey)
 	security.EncryptionKey = []byte(conf.Security.PAATokenEncryptionKey)
 	security.UserEncryptionKey = []byte(conf.Security.UserTokenEncryptionKey)
@@ -351,41 +355,13 @@ func main() {
 	}
 }
 
-// familyGatewayAddresses returns the per address family gateway
-// addresses. They only apply when the PAA token is bound to the client ip
-// (caps.tokenauth and security.verifyclientip). Without that binding a
-// client that downloads over IPv6 can connect over IPv4, and an IPv6-only
-// name would only break clients without a working IPv6 path.
-func familyGatewayAddresses(conf config.Configuration) (*url.URL, *url.URL) {
-	v4 := familyGatewayAddress("gatewayaddressipv4", conf.Server.GatewayAddressIPv4)
-	v6 := familyGatewayAddress("gatewayaddressipv6", conf.Server.GatewayAddressIPv6)
-	if (v4 != nil || v6 != nil) && !(conf.Caps.TokenAuth && conf.Security.VerifyClientIp) {
-		log.Printf("Ignoring server.gatewayaddressipv4 and server.gatewayaddressipv6: " +
-			"they only apply when caps.tokenauth and security.verifyclientip are enabled")
-		return nil, nil
-	}
-	return v4, v6
-}
-
-// familyGatewayAddress parses an optional per address family gateway
-// address. It returns nil when the address is not set.
-func familyGatewayAddress(key string, address string) *url.URL {
-	if address == "" {
-		return nil
-	}
-	u, err := config.ParseGatewayAddress(address)
-	if err != nil || u.Host == "" {
-		log.Fatalf("server.%s: invalid gateway address %q", key, address)
-	}
-	return u
-}
-
 // hostnames returns the host names, without port, of the addresses that
-// are set
+// are set. IP literals are left out: ACME cannot issue certificates for
+// them.
 func hostnames(addresses ...*url.URL) []string {
 	var names []string
 	for _, u := range addresses {
-		if u != nil {
+		if u != nil && net.ParseIP(u.Hostname()) == nil {
 			names = append(names, u.Hostname())
 		}
 	}
