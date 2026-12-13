@@ -26,18 +26,20 @@ import (
 type WinbindBackend struct {
 	// NtlmAuthPath is the ntlm_auth binary, e.g. /usr/bin/ntlm_auth.
 	NtlmAuthPath string
-	// Domain is passed as --domain when non-empty.
-	Domain string
 	// RequireMembershipOf is passed as --require-membership-of when
 	// non-empty (SID or DOMAIN\Group).
 	RequireMembershipOf string
 	// Timeout bounds every single request/response exchange with ntlm_auth.
 	Timeout time.Duration
-	// StripDomain removes the DOMAIN+Separator prefix from the user name
-	// reported by winbind.
-	StripDomain bool
-	// Separator is winbind's "winbind separator" (default "\").
-	Separator string
+	// AllowedDomains lists the NetBIOS names of the domains whose users
+	// may log on, compared case-insensitively. winbind reports a user as
+	// DOMAIN\user, or as a bare user name for its own domain when
+	// "winbind use default domain = yes". A user of a listed domain is
+	// passed on as the bare user name; a user of any other domain is
+	// rejected, so that OTHER\alice can never pass as alice. A bare user
+	// name is always accepted. With an empty list only bare user names
+	// are accepted.
+	AllowedDomains []string
 	// MaxHelpers caps the number of ntlm_auth processes running at the
 	// same time. Zero means DefaultMaxHelpers.
 	MaxHelpers int
@@ -86,9 +88,6 @@ func (b *WinbindBackend) activeHelpers() int {
 
 func (b *WinbindBackend) args() []string {
 	args := []string{"--helper-protocol=squid-2.5-ntlmssp"}
-	if b.Domain != "" {
-		args = append(args, "--domain="+b.Domain)
-	}
 	if b.RequireMembershipOf != "" {
 		args = append(args, "--require-membership-of="+b.RequireMembershipOf)
 	}
@@ -228,7 +227,12 @@ func (c *winbindContext) Authenticate(authenticate []byte) (string, bool, error)
 	}
 	switch resp {
 	case "AF":
-		return c.b.normalizeUsername(rest), true, nil
+		user, err := c.b.mapUsername(rest)
+		if err != nil {
+			log.Printf("winbind: authentication rejected: %v", err)
+			return "", false, nil
+		}
+		return user, true, nil
 	case "NA":
 		// Wrong password, unknown user, disabled account, not a member of
 		// the required group, ... winbind gives the NT_STATUS as reason.
@@ -241,18 +245,42 @@ func (c *winbindContext) Authenticate(authenticate []byte) (string, bool, error)
 	}
 }
 
-func (b *WinbindBackend) normalizeUsername(name string) string {
-	if !b.StripDomain {
-		return name
+// winbindSeparator is the default "winbind separator" of smb.conf. The
+// winbind backend requires it to be left unchanged.
+const winbindSeparator = `\`
+
+// invalidAccountChars are the characters that cannot appear in a Windows
+// account name. A name that still contains one after the domain prefix
+// was removed is rejected: it means winbind reported a name in a form
+// that is not understood, for instance OTHER+alice because "winbind
+// separator" was changed, and accepting it could map a user of another
+// domain onto a local name.
+const invalidAccountChars = `"/\[]:;|=,+*?<>@`
+
+// mapUsername turns the name winbind reports for an authenticated user
+// into the user name passed on to the gateway, or explains why the user
+// must be rejected.
+func (b *WinbindBackend) mapUsername(name string) (string, error) {
+	user := name
+	if domain, rest, found := strings.Cut(name, winbindSeparator); found {
+		if !b.domainAllowed(domain) {
+			return "", fmt.Errorf("user %q belongs to domain %q, which is not in AllowedDomains", name, domain)
+		}
+		user = rest
 	}
-	sep := b.Separator
-	if sep == "" {
-		sep = `\`
+	if strings.ContainsAny(user, invalidAccountChars) {
+		return "", fmt.Errorf("user name %q reported by winbind is not a valid account name", name)
 	}
-	if _, user, found := strings.Cut(name, sep); found {
-		return user
+	return user, nil
+}
+
+func (b *WinbindBackend) domainAllowed(domain string) bool {
+	for _, d := range b.AllowedDomains {
+		if d != "" && strings.EqualFold(d, domain) {
+			return true
+		}
 	}
-	return name
+	return false
 }
 
 func (c *winbindContext) Close() {

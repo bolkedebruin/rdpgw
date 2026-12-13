@@ -17,8 +17,9 @@ import (
 // ntlm_auth closely enough to exercise the winbind backend without a
 // domain. It answers YR with a fixed challenge, and KK with AF when the
 // (UTF-16LE) user name "my_username" appears in the AUTHENTICATE message,
-// NA otherwise. A KK payload that decodes to "hang" makes it stall so
-// timeouts can be tested.
+// NA otherwise. The name reported with AF is taken from $FAKE_AF_NAME. A
+// KK payload that decodes to "hang" makes it stall so timeouts can be
+// tested.
 const fakeNtlmAuth = `#!/bin/sh
 echo "$@" > "$FAKE_ARGS_FILE"
 while read -r code payload; do
@@ -28,7 +29,7 @@ while read -r code payload; do
     KK)
       case "$decoded" in
         hang) sleep 30 ;;
-        *my_username*) echo "AF EXAMPLE\\my_username" ;;
+        *my_username*) printf 'AF %s\n' "$FAKE_AF_NAME" ;;
         *) echo "NA NT_STATUS_WRONG_PASSWORD" ;;
       esac ;;
     *) echo "BH unknown command" ;;
@@ -48,6 +49,7 @@ func newFakeWinbind(t *testing.T) (*WinbindBackend, string) {
 	}
 	argsFile := filepath.Join(dir, "args")
 	t.Setenv("FAKE_ARGS_FILE", argsFile)
+	t.Setenv("FAKE_AF_NAME", `EXAMPLE\my_username`)
 
 	// Produce a genuine CHALLENGE message so the go-ntlm client can
 	// complete the handshake against the fake helper.
@@ -63,10 +65,9 @@ func newFakeWinbind(t *testing.T) (*WinbindBackend, string) {
 
 	return &WinbindBackend{
 		NtlmAuthPath:        path,
-		Domain:              "EXAMPLE",
 		RequireMembershipOf: `EXAMPLE\RDP Users`,
 		Timeout:             2 * time.Second,
-		Separator:           `\`,
+		AllowedDomains:      []string{"EXAMPLE"},
 	}, argsFile
 }
 
@@ -114,7 +115,7 @@ func TestWinbindValidCredentials(t *testing.T) {
 	if !res.Authenticated {
 		t.Fatalf("expected authentication to succeed")
 	}
-	if res.Username != `EXAMPLE\my_username` {
+	if res.Username != "my_username" {
 		t.Errorf("unexpected username %q", res.Username)
 	}
 
@@ -122,20 +123,66 @@ func TestWinbindValidCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "--helper-protocol=squid-2.5-ntlmssp --domain=EXAMPLE --require-membership-of=EXAMPLE\\RDP Users\n"
+	want := "--helper-protocol=squid-2.5-ntlmssp --require-membership-of=EXAMPLE\\RDP Users\n"
 	if string(args) != want {
 		t.Errorf("ntlm_auth invoked with %q, want %q", args, want)
 	}
 }
 
-func TestWinbindStripDomain(t *testing.T) {
-	b, _ := newFakeWinbind(t)
-	b.StripDomain = true
-	server := NewNTLMAuthWithBackend(b)
+// TestWinbindAllowedDomains runs full handshakes in which winbind reports
+// the authenticated user under various names.
+func TestWinbindAllowedDomains(t *testing.T) {
+	cases := []struct {
+		name     string
+		allowed  []string
+		reported string
+		want     string // empty: the user must be rejected
+	}{
+		{"listed domain", []string{"EXAMPLE"}, `EXAMPLE\my_username`, "my_username"},
+		{"listed domain, other case", []string{"example"}, `EXAMPLE\my_username`, "my_username"},
+		{"second listed domain", []string{"EXAMPLE", "OTHER"}, `OTHER\my_username`, "my_username"},
+		// A user of a trusted domain must not pass as the user of the same
+		// name in the allowed domain.
+		{"trusted domain not listed", []string{"EXAMPLE"}, `OTHER\my_username`, ""},
+		{"bare name", []string{"EXAMPLE"}, "my_username", "my_username"},
+		{"empty list, bare name", nil, "my_username", "my_username"},
+		{"empty list, prefixed name", nil, `EXAMPLE\my_username`, ""},
+		// "winbind separator = +" turns OTHER\alice into OTHER+alice.
+		{"changed separator", []string{"EXAMPLE"}, "OTHER+my_username", ""},
+		{"nested prefix", []string{"EXAMPLE"}, `EXAMPLE\OTHER\my_username`, ""},
+		{"empty domain", []string{"EXAMPLE"}, `\my_username`, ""},
+		{"user principal name", []string{"EXAMPLE"}, "my_username@other.test", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _ := newFakeWinbind(t)
+			b.AllowedDomains = tc.allowed
+			t.Setenv("FAKE_AF_NAME", tc.reported)
+			server := NewNTLMAuthWithBackend(b)
 
-	res := runWinbindHandshake(t, server, "my_username", "irrelevant")
-	if !res.Authenticated || res.Username != "my_username" {
-		t.Errorf("expected bare username, got authenticated=%v username=%q", res.Authenticated, res.Username)
+			res := runWinbindHandshake(t, server, "my_username", "irrelevant")
+			if res.Authenticated != (tc.want != "") || res.Username != tc.want {
+				t.Errorf("winbind reported %q with AllowedDomains %q: got authenticated=%v username=%q, want username %q",
+					tc.reported, tc.allowed, res.Authenticated, res.Username, tc.want)
+			}
+			if _, found := server.getContext("S"); found {
+				t.Errorf("the handshake must be removed after AUTHENTICATE")
+			}
+		})
+	}
+}
+
+func TestMapUsernameInvalidCharacters(t *testing.T) {
+	b := &WinbindBackend{AllowedDomains: []string{"EXAMPLE"}}
+	for _, c := range invalidAccountChars {
+		for _, name := range []string{"al" + string(c) + "ice", `EXAMPLE\al` + string(c) + "ice"} {
+			if user, err := b.mapUsername(name); err == nil {
+				t.Errorf("mapUsername(%q) = %q, want an error", name, user)
+			}
+		}
+	}
+	if user, err := b.mapUsername(`EXAMPLE\alice.smith-2`); err != nil || user != "alice.smith-2" {
+		t.Errorf("mapUsername() = %q, %v; want alice.smith-2", user, err)
 	}
 }
 
@@ -221,27 +268,6 @@ func TestWinbindCloseIdempotent(t *testing.T) {
 	c.Close()
 	if _, _, err := c.Authenticate([]byte("x")); err == nil {
 		t.Errorf("Authenticate after Close should fail")
-	}
-}
-
-func TestNormalizeUsername(t *testing.T) {
-	cases := []struct {
-		strip bool
-		sep   string
-		in    string
-		want  string
-	}{
-		{false, `\`, `EXAMPLE\alice`, `EXAMPLE\alice`},
-		{true, `\`, `EXAMPLE\alice`, "alice"},
-		{true, "", `EXAMPLE\alice`, "alice"},
-		{true, "+", "EXAMPLE+alice", "alice"},
-		{true, `\`, "alice", "alice"},
-	}
-	for _, tc := range cases {
-		b := &WinbindBackend{StripDomain: tc.strip, Separator: tc.sep}
-		if got := b.normalizeUsername(tc.in); got != tc.want {
-			t.Errorf("normalizeUsername(%q, strip=%v, sep=%q) = %q, want %q", tc.in, tc.strip, tc.sep, got, tc.want)
-		}
 	}
 }
 

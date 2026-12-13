@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ Users:
 		t.Errorf("unexpected users: %+v", c.Users)
 	}
 	w := c.Ntlm.Winbind
-	if w.NtlmAuthPath != "/usr/bin/ntlm_auth" || w.Timeout != 10 || w.StripDomain || w.Separator != `\` || w.MaxHelpers != 64 {
+	if w.NtlmAuthPath != "/usr/bin/ntlm_auth" || w.Timeout != 10 || len(w.AllowedDomains) != 0 || w.MaxHelpers != 64 {
 		t.Errorf("unexpected winbind defaults: %+v", w)
 	}
 }
@@ -57,11 +58,9 @@ Ntlm:
   Backend: winbind
   Winbind:
     NtlmAuthPath: `+helper+`
-    Domain: EXAMPLE
     RequireMembershipOf: "EXAMPLE\\RDP Users"
     Timeout: 3
-    StripDomain: true
-    Separator: "+"
+    AllowedDomains: [EXAMPLE, OTHER]
     MaxHelpers: 8
 `)
 	c, err := load(p)
@@ -70,14 +69,12 @@ Ntlm:
 	}
 	want := WinbindConfig{
 		NtlmAuthPath:        helper,
-		Domain:              "EXAMPLE",
 		RequireMembershipOf: `EXAMPLE\RDP Users`,
 		Timeout:             3,
-		StripDomain:         true,
-		Separator:           "+",
+		AllowedDomains:      []string{"EXAMPLE", "OTHER"},
 		MaxHelpers:          8,
 	}
-	if c.Ntlm.Backend != NtlmBackendWinbind || c.Ntlm.Winbind != want {
+	if c.Ntlm.Backend != NtlmBackendWinbind || !reflect.DeepEqual(c.Ntlm.Winbind, want) {
 		t.Errorf("got %+v, want backend winbind with %+v", c.Ntlm, want)
 	}
 }
@@ -97,6 +94,9 @@ func TestValidate(t *testing.T) {
 		{"nonexistent path", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: "/nonexistent/ntlm_auth", Timeout: 1, MaxHelpers: 1}}, "is not usable"},
 		{"zero timeout", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, MaxHelpers: 1}}, "Timeout must be positive"},
 		{"zero max helpers", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1}}, "MaxHelpers must be positive"},
+		{"allowed domains", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1, MaxHelpers: 1, AllowedDomains: []string{"EXAMPLE", "OTHER"}}}, ""},
+		{"empty allowed domain", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1, MaxHelpers: 1, AllowedDomains: []string{"EXAMPLE", " "}}}, "is not a NetBIOS domain name"},
+		{"allowed domain with separator", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1, MaxHelpers: 1, AllowedDomains: []string{`EXAMPLE\alice`}}}, "is not a NetBIOS domain name"},
 		{"negative max helpers", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1, MaxHelpers: -1}}, "MaxHelpers must be positive"},
 	}
 	for _, tc := range cases {

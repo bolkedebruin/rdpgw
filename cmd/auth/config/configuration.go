@@ -9,6 +9,7 @@ import (
 	"github.com/knadh/koanf/v2"
 	"log"
 	"os"
+	"strings"
 )
 
 const (
@@ -54,20 +55,17 @@ type NtlmConfig struct {
 type WinbindConfig struct {
 	// NtlmAuthPath is the path to Samba's ntlm_auth binary.
 	NtlmAuthPath string `koanf:"ntlmauthpath"`
-	// Domain is passed to ntlm_auth as --domain. Optional; winbind uses its
-	// own domain when empty.
-	Domain string `koanf:"domain"`
 	// RequireMembershipOf is passed to ntlm_auth as
 	// --require-membership-of. Optional; accepts a SID or DOMAIN\Group.
 	RequireMembershipOf string `koanf:"requiremembershipof"`
 	// Timeout (seconds) for a single exchange with ntlm_auth.
 	Timeout int `koanf:"timeout"`
-	// StripDomain removes the "DOMAIN<separator>" prefix from the user
-	// name that winbind reports, so rdpgw sees the bare account name.
-	StripDomain bool `koanf:"stripdomain"`
-	// Separator is the winbind separator configured in smb.conf
-	// ("winbind separator", default "\").
-	Separator string `koanf:"separator"`
+	// AllowedDomains lists the NetBIOS names of the domains whose users
+	// may log on. Their users are passed to the gateway without the
+	// DOMAIN\ prefix; users of other domains are rejected. Bare user
+	// names, which winbind reports for its own domain when "winbind use
+	// default domain = yes", are always accepted.
+	AllowedDomains []string `koanf:"alloweddomains"`
 	// MaxHelpers caps the number of ntlm_auth processes, i.e. of NTLM
 	// handshakes in progress, at any one time. A NEGOTIATE beyond the cap
 	// fails at once.
@@ -95,8 +93,6 @@ func load(configFile string) (Configuration, error) {
 		"Ntlm.Backend":              NtlmBackendFile,
 		"Ntlm.Winbind.NtlmAuthPath": "/usr/bin/ntlm_auth",
 		"Ntlm.Winbind.Timeout":      10,
-		"Ntlm.Winbind.StripDomain":  false,
-		"Ntlm.Winbind.Separator":    `\`,
 		"Ntlm.Winbind.MaxHelpers":   64,
 	}, "."), nil)
 
@@ -133,6 +129,11 @@ func (c *Configuration) Validate() error {
 		}
 		if w.MaxHelpers <= 0 {
 			return errors.New("Ntlm.Winbind.MaxHelpers must be positive")
+		}
+		for _, d := range w.AllowedDomains {
+			if strings.TrimSpace(d) == "" || strings.Contains(d, `\`) {
+				return fmt.Errorf("Ntlm.Winbind.AllowedDomains entry %q is not a NetBIOS domain name", d)
+			}
 		}
 		return nil
 	default:

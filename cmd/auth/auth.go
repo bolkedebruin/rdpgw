@@ -64,11 +64,9 @@ func newNtlmBackend(conf config.Configuration) ntlm.Backend {
 		}
 		return &ntlm.WinbindBackend{
 			NtlmAuthPath:        w.NtlmAuthPath,
-			Domain:              w.Domain,
 			RequireMembershipOf: w.RequireMembershipOf,
 			Timeout:             time.Duration(w.Timeout) * time.Second,
-			StripDomain:         w.StripDomain,
-			Separator:           w.Separator,
+			AllowedDomains:      w.AllowedDomains,
 			MaxHelpers:          w.MaxHelpers,
 		}
 	default:
