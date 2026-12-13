@@ -42,6 +42,40 @@ Users:
     Password: "admin_secure_password"
 ```
 
+#### Server identity (optional)
+
+During the handshake `rdpgw-auth` tells the client who it is: a NetBIOS
+computer name, a NetBIOS domain name and DNS names (the NTLM `TargetInfo`).
+Current Windows clients reject a challenge in which the NetBIOS names are
+empty, so `rdpgw-auth` always sends them. By default they are derived from the
+host name. Set them explicitly in an `Ntlm` section if the defaults are not
+suitable:
+
+```yaml
+# /etc/rdpgw-auth.yaml
+Users:
+  - Username: "alice"
+    Password: "secure_password_1"
+Ntlm:
+  ServerName: "GATEWAY1"                # NetBIOS computer name, max. 15 characters
+  DomainName: "EXAMPLE"                 # NetBIOS domain or workgroup name
+  DnsServerName: "gateway1.example.com" # DNS host name
+  DnsDomainName: "example.com"          # DNS domain name
+  DnsTreeName: "example.com"            # DNS forest name, not sent when empty
+```
+
+| Key | Default |
+|-----|---------|
+| `ServerName` | Short host name in upper case, cut to 15 characters (`RDPGW` if the host name is unknown) |
+| `DomainName` | `WORKGROUP` |
+| `DnsServerName` | Host name |
+| `DnsDomainName` | Domain part of the host name, otherwise the value of `DomainName` |
+| `DnsTreeName` | Empty (not sent) |
+
+These names only describe the server. They are not used to check passwords:
+the password check uses the user name and domain that the client sends. Users
+can type their name with or without a domain.
+
 ### 3. Start Authentication Helper
 
 Run the `rdpgw-auth` helper with NTLM configuration:
@@ -169,6 +203,24 @@ NTLM authentication works seamlessly with the default Windows Remote Desktop cli
 2. Save gateway credentials when prompted
 3. Connect using domain credentials or local accounts
 
+### Windows App (Android, iOS, iPadOS and macOS)
+
+The Windows App (formerly Microsoft Remote Desktop) on mobile platforms and
+macOS can use NTLM gateway authentication. These clients connect with
+`Sec-WebSocket-Protocol: binary`, and the gateway offers them only
+`WWW-Authenticate: NTLM` (no `Negotiate`). Other clients get both `NTLM` and
+`Negotiate`. If Basic authentication is also enabled, its offer follows the
+NTLM offers.
+
+`rdpgw-auth` supports the way these clients negotiate:
+
+- The challenge only offers features that the client asks for and never offers
+  connectionless (datagram) NTLM. Earlier versions offered it, and the client
+  failed with "the remote server does not support the required NTLM features".
+- The client sends an empty LM response. Earlier versions rejected this
+  message. The LM response is not used to check the password, because
+  `rdpgw-auth` only accepts the NTLMv2 response.
+
 ### Alternative Clients
 
 NTLM is widely supported across RDP clients:
@@ -231,8 +283,10 @@ For production environments, consider migrating to more secure authentication me
 ### Common Issues
 
 1. **Authentication Failed**: Verify username/password in configuration
-2. **Helper Not Running**: Check if `rdpgw-auth` process is active
-3. **Socket Errors**: Verify socket path and permissions
+2. **"The remote server does not support the required NTLM features"** (Windows App on mobile/macOS): upgrade `rdpgw-auth` to a version with the fixes described under [Windows App](#windows-app-android-ios-ipados-and-macos)
+3. **Logon failure after Windows updates** on clients that negotiate signing: make sure `rdpgw-auth` sends non-empty NetBIOS names (the default; see [Server identity](#server-identity-optional))
+4. **Helper Not Running**: Check if `rdpgw-auth` process is active
+5. **Socket Errors**: Verify socket path and permissions
 
 ### Debug Commands
 

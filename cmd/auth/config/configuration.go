@@ -10,7 +10,27 @@ import (
 )
 
 type Configuration struct {
-	Users    []UserConfig   `koanf:"users"`
+	Users []UserConfig `koanf:"users"`
+	Ntlm  NtlmConfig   `koanf:"ntlm"`
+}
+
+// NtlmConfig holds the server identity that rdpgw-auth advertises to NTLM
+// clients in the CHALLENGE message (TargetName and TargetInfo AV pairs).
+// Every field is optional; empty values are derived from the host name
+// (see ntlm.NewNTLMAuthWithConfig). These names are informational only:
+// password verification uses the domain the client sends in its
+// AUTHENTICATE message, not the domain advertised here.
+type NtlmConfig struct {
+	// NetBIOS computer name (MsvAvNbComputerName), at most 15 characters.
+	ServerName string `koanf:"servername"`
+	// NetBIOS domain or workgroup name (MsvAvNbDomainName).
+	DomainName string `koanf:"domainname"`
+	// DNS host name of the server (MsvAvDnsComputerName).
+	DnsServerName string `koanf:"dnsservername"`
+	// DNS domain name (MsvAvDnsDomainName).
+	DnsDomainName string `koanf:"dnsdomainname"`
+	// DNS forest name (MsvAvDnsTreeName). Omitted from TargetInfo when empty.
+	DnsTreeName string `koanf:"dnstreename"`
 }
 
 type UserConfig struct {
@@ -36,6 +56,7 @@ func Load(configFile string) Configuration {
 
 	koanfTag := koanf.UnmarshalConf{Tag: "koanf"}
 	k.UnmarshalWithConf("Users", &Conf.Users, koanfTag)
+	k.UnmarshalWithConf("Ntlm", &Conf.Ntlm, koanfTag)
 
 	return Conf
 
