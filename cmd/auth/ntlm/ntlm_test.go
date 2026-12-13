@@ -198,16 +198,60 @@ func testInvalidDataBase(t *testing.T, session string, data string) {
 	}
 }
 
-// Typical NEGOTIATE flags.
-const (
-	// go-ntlm's own client: UNICODE|OEM|REQUEST_TARGET|SIGN|SEAL|LM_KEY|NTLM|
-	// ALWAYS_SIGN|EXTENDED_SESSIONSECURITY|VERSION|128|KEY_EXCH|56.
-	flagsGoNtlmClient = ntlm.NegotiateFlags(0xe20882b7)
-	// Same, without SEAL (as sent by e.g. mstsc for the gateway).
-	flagsNoSeal = ntlm.NegotiateFlags(0xe2088297)
-	// Minimal OEM-only client (VERSION is included because go-ntlm's client
-	// dereferences the CHALLENGE version unconditionally).
-	flagsOemOnly = ntlm.NegotiateFlags(0x02000202)
+// flags combines NTLM negotiate flags.
+func flags(fs ...ntlm.NegotiateFlag) ntlm.NegotiateFlags {
+	var result ntlm.NegotiateFlags
+	for _, f := range fs {
+		result = f.Set(result)
+	}
+	return result
+}
+
+// NEGOTIATE flags of test clients.
+var (
+	// go-ntlm's own client.
+	flagsGoNtlmClient = flags(
+		ntlm.NTLMSSP_NEGOTIATE_UNICODE,
+		ntlm.NTLM_NEGOTIATE_OEM,
+		ntlm.NTLMSSP_REQUEST_TARGET,
+		ntlm.NTLMSSP_NEGOTIATE_SIGN,
+		ntlm.NTLMSSP_NEGOTIATE_SEAL,
+		ntlm.NTLMSSP_NEGOTIATE_LM_KEY,
+		ntlm.NTLMSSP_NEGOTIATE_NTLM,
+		ntlm.NTLMSSP_NEGOTIATE_ALWAYS_SIGN,
+		ntlm.NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY,
+		ntlm.NTLMSSP_NEGOTIATE_VERSION,
+		ntlm.NTLMSSP_NEGOTIATE_128,
+		ntlm.NTLMSSP_NEGOTIATE_KEY_EXCH,
+		ntlm.NTLMSSP_NEGOTIATE_56,
+	)
+	// The same client without SEAL.
+	flagsNoSeal = ntlm.NTLMSSP_NEGOTIATE_SEAL.Unset(flagsGoNtlmClient)
+	// A minimal OEM-only client. VERSION is included because go-ntlm's
+	// client reads the CHALLENGE version unconditionally.
+	flagsOemOnly = flags(
+		ntlm.NTLM_NEGOTIATE_OEM,
+		ntlm.NTLMSSP_NEGOTIATE_NTLM,
+		ntlm.NTLMSSP_NEGOTIATE_VERSION,
+	)
+)
+
+// windowsServerFlags are the CHALLENGE flags a Windows server returns to a
+// client that asks for signing and sealing.
+var windowsServerFlags = flags(
+	ntlm.NTLMSSP_NEGOTIATE_UNICODE,
+	ntlm.NTLMSSP_REQUEST_TARGET,
+	ntlm.NTLMSSP_NEGOTIATE_SIGN,
+	ntlm.NTLMSSP_NEGOTIATE_SEAL,
+	ntlm.NTLMSSP_NEGOTIATE_NTLM,
+	ntlm.NTLMSSP_NEGOTIATE_ALWAYS_SIGN,
+	ntlm.NTLMSSP_TARGET_TYPE_SERVER,
+	ntlm.NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY,
+	ntlm.NTLMSSP_NEGOTIATE_TARGET_INFO,
+	ntlm.NTLMSSP_NEGOTIATE_VERSION,
+	ntlm.NTLMSSP_NEGOTIATE_128,
+	ntlm.NTLMSSP_NEGOTIATE_KEY_EXCH,
+	ntlm.NTLMSSP_NEGOTIATE_56,
 )
 
 func utf16leDecode(b []byte) string {
@@ -242,43 +286,45 @@ func TestChallengeFlags(t *testing.T) {
 			flags := tc.client
 			r, cm := runHandshake(t, server, client, &flags, nil)
 			if !r.Authenticated {
-				t.Errorf("Failed to authenticate with client flags %#08x", uint32(tc.client))
+				t.Errorf("Failed to authenticate with client flags:\n%s", tc.client)
 			}
 
 			got := cm.NegotiateFlags
 			if got != challengeFlags(tc.client) {
-				t.Errorf("challenge flags %#08x, want %#08x", uint32(got), uint32(challengeFlags(tc.client)))
+				t.Errorf("challenge flags:\n%s\nwant:\n%s", got, challengeFlags(tc.client))
 			}
 			for _, f := range []ntlm.NegotiateFlag{ntlm.NTLMSSP_NEGOTIATE_DATAGRAM, ntlm.NTLMSSP_NEGOTIATE_IDENTIFY, ntlm.NTLMSSP_NEGOTIATE_LM_KEY, ntlm.NTLMSSP_TARGET_TYPE_DOMAIN} {
 				if f.IsSet(got) {
-					t.Errorf("challenge must not set %s (flags %#08x)", f, uint32(got))
+					t.Errorf("challenge must not set %s (flags:\n%s)", f, got)
 				}
 			}
 			for _, f := range []ntlm.NegotiateFlag{ntlm.NTLMSSP_NEGOTIATE_NTLM, ntlm.NTLMSSP_NEGOTIATE_TARGET_INFO, ntlm.NTLMSSP_TARGET_TYPE_SERVER} {
 				if !f.IsSet(got) {
-					t.Errorf("challenge must set %s (flags %#08x)", f, uint32(got))
+					t.Errorf("challenge must set %s (flags:\n%s)", f, got)
 				}
 			}
 			if ntlm.NTLMSSP_NEGOTIATE_SEAL.IsSet(got) != ntlm.NTLMSSP_NEGOTIATE_SEAL.IsSet(tc.client) {
-				t.Errorf("SEAL must be set only if the client requested it (flags %#08x)", uint32(got))
+				t.Errorf("SEAL must be set only if the client requested it (flags:\n%s)", got)
 			}
 			unicode := ntlm.NTLMSSP_NEGOTIATE_UNICODE.IsSet(got)
 			oem := ntlm.NTLM_NEGOTIATE_OEM.IsSet(got)
 			if unicode == oem {
-				t.Errorf("exactly one of UNICODE/OEM must be set (flags %#08x)", uint32(got))
+				t.Errorf("exactly one of UNICODE/OEM must be set (flags:\n%s)", got)
 			}
 			if unicode != ntlm.NTLMSSP_NEGOTIATE_UNICODE.IsSet(tc.client) {
-				t.Errorf("UNICODE must follow the client (flags %#08x)", uint32(got))
+				t.Errorf("UNICODE must follow the client (flags:\n%s)", got)
 			}
 		})
 	}
 
-	// A typical client gets the same flags a Windows server returns.
-	if got := challengeFlags(flagsGoNtlmClient); got != 0xe28a8235 {
-		t.Errorf("challenge flags for typical client %#08x, want 0xe28a8235", uint32(got))
+	// A typical client gets the same flags a Windows server returns, and
+	// SEAL only when it asks for it.
+	if got := challengeFlags(flagsGoNtlmClient); got != windowsServerFlags {
+		t.Errorf("challenge flags for typical client:\n%s\nwant:\n%s", got, windowsServerFlags)
 	}
-	if got := challengeFlags(flagsNoSeal); got != 0xe28a8215 {
-		t.Errorf("challenge flags without SEAL %#08x, want 0xe28a8215", uint32(got))
+	want := ntlm.NTLMSSP_NEGOTIATE_SEAL.Unset(windowsServerFlags)
+	if got := challengeFlags(flagsNoSeal); got != want {
+		t.Errorf("challenge flags without SEAL:\n%s\nwant:\n%s", got, want)
 	}
 }
 
