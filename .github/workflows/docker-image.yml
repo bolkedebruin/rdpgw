@@ -10,6 +10,9 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout code
@@ -23,7 +26,14 @@ jobs:
         with:
          username: ${{ secrets.DOCKER_USER }}
          password: ${{ secrets.DOCKER_PASSWORD }}
-      # master is published as latest, a v* tag as that version
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # master is published as latest, a v* tag as that version, to both
+      # Docker Hub and GHCR
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
@@ -32,7 +42,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: RDPGW_REF=${{ github.sha }}
           push: true
-          tags: ${{ github.repository_owner }}/rdpgw:${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+          tags: |
+            ${{ github.repository_owner }}/rdpgw:${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+            ghcr.io/${{ github.repository_owner }}/rdpgw:${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+          # links the GHCR package to this repository
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
       - name: Update Docker Hub Description
         uses: peter-evans/dockerhub-description@v5
         with:
