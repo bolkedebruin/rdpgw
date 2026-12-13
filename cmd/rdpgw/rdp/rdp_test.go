@@ -2,6 +2,8 @@ package rdp
 
 import (
 	"log"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -336,4 +338,34 @@ func keysExtra(want, have []string) []string {
 		extra = append(extra, k)
 	}
 	return extra
+}
+
+func TestTemplateValuesEqualToDefaultAreKept(t *testing.T) {
+	lines := []string{
+		"redirectclipboard:i:1",
+		"compression:i:1",
+		"authentication level:i:3",
+		"smart sizing:i:0",
+		"redirectcomports:i:0",
+	}
+	path := filepath.Join(t.TempDir(), "default.rdp")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, CRLF)+CRLF), 0o600); err != nil {
+		t.Fatalf("cannot write template: %v", err)
+	}
+
+	b, err := NewBuilderFromFile(path)
+	if err != nil {
+		t.Fatalf("LoadFile failed: %v", err)
+	}
+
+	out := b.String()
+	for _, line := range lines {
+		if !strings.Contains(out, line+CRLF) {
+			t.Errorf("template line %q is missing from output:\n%s", line, out)
+		}
+	}
+	// a setting the template does not mention is still left out
+	if strings.Contains(out, "bandwidthautodetect") {
+		t.Errorf("setting absent from the template was emitted:\n%s", out)
+	}
 }
