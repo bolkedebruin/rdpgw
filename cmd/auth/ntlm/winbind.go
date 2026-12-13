@@ -21,6 +21,8 @@ import (
 //
 // One ntlm_auth process is spawned per handshake and terminated as soon
 // as the handshake finishes, fails or is evicted from the session cache.
+// At most MaxHelpers processes run at the same time; a NEGOTIATE that
+// arrives while all of them are in use fails at once.
 type WinbindBackend struct {
 	// NtlmAuthPath is the ntlm_auth binary, e.g. /usr/bin/ntlm_auth.
 	NtlmAuthPath string
@@ -36,10 +38,50 @@ type WinbindBackend struct {
 	StripDomain bool
 	// Separator is winbind's "winbind separator" (default "\").
 	Separator string
+	// MaxHelpers caps the number of ntlm_auth processes running at the
+	// same time. Zero means DefaultMaxHelpers.
+	MaxHelpers int
+
+	slotsOnce sync.Once
+	slots     chan struct{}
 }
+
+// DefaultMaxHelpers is the limit on concurrent ntlm_auth processes used
+// when WinbindBackend.MaxHelpers is zero.
+const DefaultMaxHelpers = 64
 
 func (b *WinbindBackend) NewContext() Context {
 	return &winbindContext{b: b}
+}
+
+func (b *WinbindBackend) helperSlots() chan struct{} {
+	b.slotsOnce.Do(func() {
+		n := b.MaxHelpers
+		if n <= 0 {
+			n = DefaultMaxHelpers
+		}
+		b.slots = make(chan struct{}, n)
+	})
+	return b.slots
+}
+
+// acquireSlot reserves room for one ntlm_auth process without waiting.
+func (b *WinbindBackend) acquireSlot() bool {
+	select {
+	case b.helperSlots() <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *WinbindBackend) releaseSlot() {
+	<-b.helperSlots()
+}
+
+// activeHelpers returns the number of reserved helper slots.
+func (b *WinbindBackend) activeHelpers() int {
+	return len(b.helperSlots())
 }
 
 func (b *WinbindBackend) args() []string {
@@ -56,12 +98,14 @@ func (b *WinbindBackend) args() []string {
 type winbindContext struct {
 	b *WinbindBackend
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	lines  chan helperLine
-	done   chan struct{}
-	closed bool
+	mu      sync.Mutex
+	started bool
+	hasSlot bool
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	lines   chan helperLine
+	done    chan struct{}
+	closed  bool
 }
 
 type helperLine struct {
@@ -139,9 +183,15 @@ func (c *winbindContext) Negotiate(negotiate []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.cmd != nil || c.closed {
+	if c.started || c.closed {
 		return nil, errors.New("winbind: handshake already started")
 	}
+	c.started = true
+	// The slot is released by Close, also when start fails below.
+	if !c.b.acquireSlot() {
+		return nil, fmt.Errorf("winbind: too many concurrent NTLM handshakes (limit %d)", cap(c.b.helperSlots()))
+	}
+	c.hasSlot = true
 	if err := c.start(); err != nil {
 		return nil, err
 	}
@@ -213,6 +263,11 @@ func (c *winbindContext) Close() {
 		return
 	}
 	c.closed = true
+	// Release the slot only after the helper has exited, so that the
+	// number of slots in use never undercounts the running processes.
+	if c.hasSlot {
+		defer c.b.releaseSlot()
+	}
 	if c.cmd == nil {
 		return
 	}

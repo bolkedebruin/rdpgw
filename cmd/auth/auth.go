@@ -69,6 +69,7 @@ func newNtlmBackend(conf config.Configuration) ntlm.Backend {
 			Timeout:             time.Duration(w.Timeout) * time.Second,
 			StripDomain:         w.StripDomain,
 			Separator:           w.Separator,
+			MaxHelpers:          w.MaxHelpers,
 		}
 	default:
 		log.Printf("NTLM: using file backend with %d user(s)", len(conf.Users))

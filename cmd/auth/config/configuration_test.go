@@ -34,7 +34,7 @@ Users:
 		t.Errorf("unexpected users: %+v", c.Users)
 	}
 	w := c.Ntlm.Winbind
-	if w.NtlmAuthPath != "/usr/bin/ntlm_auth" || w.Timeout != 10 || w.StripDomain || w.Separator != `\` {
+	if w.NtlmAuthPath != "/usr/bin/ntlm_auth" || w.Timeout != 10 || w.StripDomain || w.Separator != `\` || w.MaxHelpers != 64 {
 		t.Errorf("unexpected winbind defaults: %+v", w)
 	}
 }
@@ -62,6 +62,7 @@ Ntlm:
     Timeout: 3
     StripDomain: true
     Separator: "+"
+    MaxHelpers: 8
 `)
 	c, err := load(p)
 	if err != nil {
@@ -74,6 +75,7 @@ Ntlm:
 		Timeout:             3,
 		StripDomain:         true,
 		Separator:           "+",
+		MaxHelpers:          8,
 	}
 	if c.Ntlm.Backend != NtlmBackendWinbind || c.Ntlm.Winbind != want {
 		t.Errorf("got %+v, want backend winbind with %+v", c.Ntlm, want)
@@ -88,12 +90,14 @@ func TestValidate(t *testing.T) {
 		wantErr string
 	}{
 		{"file", NtlmConfig{Backend: NtlmBackendFile}, ""},
-		{"winbind ok", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1}}, ""},
+		{"winbind ok", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1, MaxHelpers: 1}}, ""},
 		{"unknown backend", NtlmConfig{Backend: "ldap"}, "unknown Ntlm.Backend"},
 		{"empty backend", NtlmConfig{}, "unknown Ntlm.Backend"},
-		{"missing path", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{Timeout: 1}}, "NtlmAuthPath must be set"},
-		{"nonexistent path", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: "/nonexistent/ntlm_auth", Timeout: 1}}, "is not usable"},
-		{"zero timeout", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper}}, "Timeout must be positive"},
+		{"missing path", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{Timeout: 1, MaxHelpers: 1}}, "NtlmAuthPath must be set"},
+		{"nonexistent path", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: "/nonexistent/ntlm_auth", Timeout: 1, MaxHelpers: 1}}, "is not usable"},
+		{"zero timeout", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, MaxHelpers: 1}}, "Timeout must be positive"},
+		{"zero max helpers", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1}}, "MaxHelpers must be positive"},
+		{"negative max helpers", NtlmConfig{Backend: NtlmBackendWinbind, Winbind: WinbindConfig{NtlmAuthPath: helper, Timeout: 1, MaxHelpers: -1}}, "MaxHelpers must be positive"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -68,6 +68,10 @@ type WinbindConfig struct {
 	// Separator is the winbind separator configured in smb.conf
 	// ("winbind separator", default "\").
 	Separator string `koanf:"separator"`
+	// MaxHelpers caps the number of ntlm_auth processes, i.e. of NTLM
+	// handshakes in progress, at any one time. A NEGOTIATE beyond the cap
+	// fails at once.
+	MaxHelpers int `koanf:"maxhelpers"`
 }
 
 var Conf Configuration
@@ -93,6 +97,7 @@ func load(configFile string) (Configuration, error) {
 		"Ntlm.Winbind.Timeout":      10,
 		"Ntlm.Winbind.StripDomain":  false,
 		"Ntlm.Winbind.Separator":    `\`,
+		"Ntlm.Winbind.MaxHelpers":   64,
 	}, "."), nil)
 
 	if _, err := os.Stat(configFile); os.IsNotExist(err) {
@@ -125,6 +130,9 @@ func (c *Configuration) Validate() error {
 		}
 		if w.Timeout <= 0 {
 			return errors.New("Ntlm.Winbind.Timeout must be positive")
+		}
+		if w.MaxHelpers <= 0 {
+			return errors.New("Ntlm.Winbind.MaxHelpers must be positive")
 		}
 		return nil
 	default:

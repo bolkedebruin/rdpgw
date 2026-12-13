@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
@@ -13,8 +14,13 @@ import (
 )
 
 const (
-	cacheExpiration = time.Minute
-	cleanupInterval = time.Minute * 5
+	// A legitimate client sends AUTHENTICATE right after it receives the
+	// CHALLENGE, so an unfinished handshake is dropped after a short time.
+	// The janitor runs at the same interval because expired entries are
+	// only released when it removes them: a handshake holds its resources
+	// for at most cacheExpiration + cleanupInterval.
+	cacheExpiration = 15 * time.Second
+	cleanupInterval = 15 * time.Second
 
 	ntlmSignature = "NTLMSSP\x00"
 
@@ -30,6 +36,12 @@ const (
 type NTLMAuth struct {
 	contextCache *cache.Cache
 	backend      Backend
+
+	// storeMu makes replacing the Context of a session atomic. Without it
+	// two concurrent NEGOTIATEs for one session could both find the slot
+	// empty, and the second Set would overwrite the first Context without
+	// evicting it, so it would never be closed.
+	storeMu sync.Mutex
 }
 
 // NewNTLMAuth returns an NTLMAuth backed by the in-process verifier that
@@ -40,15 +52,22 @@ func NewNTLMAuth(database database.Database) *NTLMAuth {
 }
 
 func NewNTLMAuthWithBackend(backend Backend) *NTLMAuth {
+	return newNTLMAuth(backend, cacheExpiration, cleanupInterval)
+}
+
+func newNTLMAuth(backend Backend, expiration, cleanup time.Duration) *NTLMAuth {
 	h := &NTLMAuth{
-		contextCache: cache.New(cacheExpiration, cleanupInterval),
+		contextCache: cache.New(expiration, cleanup),
 		backend:      backend,
 	}
 	// Make sure abandoned handshakes release their resources (e.g. child
 	// processes held by the winbind backend). Delete() triggers this too.
+	// Close may wait for a child process to exit, so it runs in its own
+	// goroutine: neither the janitor nor a caller holding storeMu waits
+	// for it.
 	h.contextCache.OnEvicted(func(_ string, v interface{}) {
 		if c, ok := v.(Context); ok {
-			c.Close()
+			go c.Close()
 		}
 	})
 	return h
@@ -87,7 +106,7 @@ func (h *NTLMAuth) Authenticate(message *auth.NtlmRequest) (*auth.NtlmResponse, 
 			c.Close()
 			return r, err
 		}
-		h.contextCache.Set(message.Session, c, cache.DefaultExpiration)
+		h.storeContext(message.Session, c)
 		r.NtlmMessage = base64.StdEncoding.EncodeToString(challenge)
 		return r, nil
 
@@ -128,6 +147,16 @@ func (h *NTLMAuth) getContext(session string) (Context, bool) {
 		}
 	}
 	return nil, false
+}
+
+// storeContext registers c as the handshake of session. A Context that is
+// still registered for the session is evicted, and therefore closed, even
+// if it has already expired: Set alone would overwrite it silently.
+func (h *NTLMAuth) storeContext(session string, c Context) {
+	h.storeMu.Lock()
+	defer h.storeMu.Unlock()
+	h.contextCache.Delete(session)
+	h.contextCache.Set(session, c, cache.DefaultExpiration)
 }
 
 func (h *NTLMAuth) removeContext(session string) {
