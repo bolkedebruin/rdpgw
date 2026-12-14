@@ -271,10 +271,17 @@ Security:
   # Optional. Compare client ips by network prefix instead of exactly, for clients behind
   # carrier-grade NAT that connect from several addresses of the same pool. 0 (default)
   # means exact match. Applies to VerifyClientIp and to pairing the RDG_IN/RDG_OUT halves
-  # of a connection. A stolen token then also works from anywhere in the same /N network
-  # for as long as it is valid. 24 is a reasonable value for IPv4 CGNAT.
-  # ClientIpPrefixV4: 24   # 0-32
-  # ClientIpPrefixV6: 0    # 0-128
+  # of a connection. An empty client ip never matches.
+  # This weakens the binding of a token to the client: a stolen token works from anywhere
+  # in the same /N network for as long as it is valid. Under CGNAT that /24 is shared with
+  # the carrier's other, unrelated subscribers for the whole token lifetime, so keep the
+  # token lifetime short. Prefixes below /16 (IPv4) and /32 (IPv6) are refused at startup,
+  # and below /24 and /48 a warning is logged. A session accepted on the prefix alone
+  # (different address, same network) is logged.
+  # For IPv4 CGNAT use /24 or narrower. For IPv6 use /64: clients rotate privacy
+  # addresses inside their /64, so an exact match fails there too.
+  # ClientIpPrefixV4: 24   # 0, or 16-32
+  # ClientIpPrefixV6: 64   # 0, or 32-128
 ```
 
 ## How to build & install

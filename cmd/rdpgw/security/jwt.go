@@ -65,6 +65,10 @@ func CheckSession(next protocol.CheckHostFunc) protocol.CheckHostFunc {
 				}
 				return false, nil
 			}
+			if clientIp != tunnel.RemoteAddr {
+				log.Printf("Client ip address %s differs from token client ip %s but matches on the prefix%s",
+					clientIp, tunnel.RemoteAddr, clientip.Describe(tunnel.RemoteAddr))
+			}
 		}
 		return next(ctx, host)
 	}

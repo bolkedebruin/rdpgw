@@ -247,45 +247,65 @@ func TestCheckSessionClientIP(t *testing.T) {
 	}
 }
 
-// TestCheckSessionClientIPPrefix asserts that CheckSession compares the
-// token's client ip with the request's exactly by default, and by network
-// prefix when one is configured (clients behind carrier-grade NAT).
+// TestCheckSessionClientIPPrefix asserts, end to end through GeneratePAAToken,
+// CheckPAACookie and CheckSession, that the token's client ip is compared with
+// the tunnel's exactly by default, and by network prefix when one is configured
+// (clients behind carrier-grade NAT).
 func TestCheckSessionClientIPPrefix(t *testing.T) {
+	oldKey, oldSelection, oldHosts, oldVerify := SigningKey, HostSelection, Hosts, VerifyClientIP
+	oldV4, oldV6 := clientip.PrefixV4, clientip.PrefixV6
+	defer func() {
+		SigningKey, HostSelection, Hosts, VerifyClientIP = oldKey, oldSelection, oldHosts, oldVerify
+		clientip.PrefixV4, clientip.PrefixV6 = oldV4, oldV6
+	}()
+	SigningKey = []byte("5aa3a1568fe8421cd7e127d5ace28d2d")
+	HostSelection = "unsigned"
+	Hosts = []string{"rdp.example.com:3389"}
+
 	cases := []struct {
-		name   string
-		verify bool
-		v4     int
-		tokIp  string
-		reqIp  string
-		want   bool
+		name     string
+		verify   bool
+		v4, v6   int
+		download string
+		tunnel   string
+		want     bool
 	}{
-		{"exact match", true, 0, "203.0.113.10", "203.0.113.10", true},
-		{"same /24 without prefix", true, 0, "203.0.113.10", "203.0.113.20", false},
-		{"same /24 with prefix", true, 24, "203.0.113.10", "203.0.113.20", true},
-		{"different /24 with prefix", true, 24, "203.0.113.10", "198.51.100.10", false},
-		{"verification disabled", false, 0, "203.0.113.10", "198.51.100.10", true},
+		{"exact match", true, 0, 0, "203.0.113.10", "203.0.113.10", true},
+		{"same /24 without prefix", true, 0, 0, "203.0.113.10", "203.0.113.20", false},
+		{"same /24 with prefix", true, 24, 0, "203.0.113.10", "203.0.113.20", true},
+		{"different /24 with prefix", true, 24, 0, "203.0.113.10", "198.51.100.10", false},
+		{"same /64 with prefix", true, 0, 64, "2001:db8:0:1::1", "2001:db8:0:1:aaaa::2", true},
+		{"different /64 with prefix", true, 0, 64, "2001:db8:0:1::1", "2001:db8:0:2::1", false},
+		{"empty on both sides, no prefix", true, 0, 0, "", "", false},
+		{"empty on both sides, with prefix", true, 24, 64, "", "", false},
+		{"empty tunnel ip with prefix", true, 24, 64, "203.0.113.10", "", false},
+		{"ipv4 token, ipv6 client, with prefix", true, 24, 64, "203.0.113.10", "2001:db8::10", false},
+		{"ipv6 token, ipv4 client, with prefix", true, 24, 64, "2001:db8::10", "203.0.113.10", false},
+		{"verification disabled", false, 0, 0, "203.0.113.10", "198.51.100.10", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			oldVerify, oldV4 := VerifyClientIP, clientip.PrefixV4
-			VerifyClientIP, clientip.PrefixV4 = tc.verify, tc.v4
-			defer func() { VerifyClientIP, clientip.PrefixV4 = oldVerify, oldV4 }()
+			VerifyClientIP = tc.verify
+			clientip.PrefixV4, clientip.PrefixV6 = tc.v4, tc.v6
+
+			issue := identity.NewUser()
+			issue.SetUserName("alice")
+			issue.SetAttribute(identity.AttrClientIp, tc.download)
+			token, err := GeneratePAAToken(context.WithValue(context.Background(), identity.CTXKey, issue),
+				"alice", "rdp.example.com:3389")
+			if err != nil {
+				t.Fatalf("GeneratePAAToken: %v", err)
+			}
 
 			id := identity.NewUser()
-			id.SetAttribute(identity.AttrClientIp, tc.reqIp)
+			id.SetAttribute(identity.AttrClientIp, tc.tunnel)
 			ctx := context.WithValue(context.Background(), identity.CTXKey, id)
-			ctx = context.WithValue(ctx, protocol.CtxTunnel, &protocol.Tunnel{
-				TargetServer: "host.example.com",
-				RemoteAddr:   tc.tokIp,
-			})
-
-			next := func(ctx context.Context, host string) (bool, error) { return true, nil }
-			got, err := CheckSession(next)(ctx, "host.example.com")
-			if err != nil {
-				t.Fatalf("CheckSession: %v", err)
+			ctx = context.WithValue(ctx, protocol.CtxTunnel, &protocol.Tunnel{User: id})
+			if ok, err := CheckPAACookie(ctx, token); !ok {
+				t.Fatalf("CheckPAACookie: %v", err)
 			}
-			if got != tc.want {
-				t.Errorf("CheckSession = %v, want %v", got, tc.want)
+			if got, _ := CheckSession(CheckHost)(ctx, "rdp.example.com:3389"); got != tc.want {
+				t.Errorf("CheckSession = %t, want %t", got, tc.want)
 			}
 		})
 	}

@@ -1,6 +1,12 @@
 package clientip
 
-import "testing"
+import (
+	"bytes"
+	"log"
+	"os"
+	"strings"
+	"testing"
+)
 
 func setPrefix(t *testing.T, v4, v6 int) {
 	t.Helper()
@@ -33,7 +39,9 @@ func TestMatch(t *testing.T) {
 		{"invalid second", 24, 56, "203.0.113.10", "", false},
 		{"both invalid but equal", 24, 56, "garbage", "garbage", true},
 		{"both invalid and different", 24, 56, "garbage", "other", false},
-		{"empty equal", 0, 0, "", "", true},
+		{"empty equal", 0, 0, "", "", false},
+		{"empty equal with prefix", 24, 56, "", "", false},
+		{"empty and address", 24, 56, "", "203.0.113.10", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,10 +65,16 @@ func TestValidate(t *testing.T) {
 		{"defaults", 0, 0, false},
 		{"max values", 32, 128, false},
 		{"typical", 24, 56, false},
+		{"v4 minimum", 16, 0, false},
+		{"v6 minimum", 0, 32, false},
 		{"v4 negative", -1, 0, true},
 		{"v4 too large", 33, 0, true},
+		{"v4 below minimum", 15, 0, true},
+		{"v4 /1", 1, 0, true},
 		{"v6 negative", 0, -1, true},
 		{"v6 too large", 0, 129, true},
+		{"v6 below minimum", 0, 31, true},
+		{"v6 /8", 0, 8, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,5 +95,37 @@ func TestDescribe(t *testing.T) {
 	}
 	if got := Describe("garbage"); got != "" {
 		t.Errorf("Describe invalid = %q, want empty", got)
+	}
+}
+
+func TestLogConfig(t *testing.T) {
+	cases := []struct {
+		name    string
+		v4, v6  int
+		want    []string
+		notWant []string
+	}{
+		{"disabled logs nothing", 0, 0, nil, []string{"prefix matching", "WARNING"}},
+		{"enabled", 24, 64, []string{"prefix matching is enabled", "/24", "/64"}, []string{"WARNING"}},
+		{"wide v4", 16, 64, []string{"WARNING: security.clientipprefixv4 /16"}, []string{"clientipprefixv6 /64 is wide"}},
+		{"wide v6", 24, 32, []string{"WARNING: security.clientipprefixv6 /32"}, []string{"clientipprefixv4 /24 is wide"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			log.SetOutput(&buf)
+			defer log.SetOutput(os.Stderr)
+			LogConfig(tc.v4, tc.v6)
+			for _, w := range tc.want {
+				if !strings.Contains(buf.String(), w) {
+					t.Errorf("log %q does not contain %q", buf.String(), w)
+				}
+			}
+			for _, n := range tc.notWant {
+				if strings.Contains(buf.String(), n) {
+					t.Errorf("log %q contains %q", buf.String(), n)
+				}
+			}
+		})
 	}
 }

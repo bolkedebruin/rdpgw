@@ -8,7 +8,21 @@ package clientip
 
 import (
 	"fmt"
+	"log"
 	"net/netip"
+)
+
+// Smallest prefix lengths Validate accepts. A shorter prefix makes the
+// binding of a token to a client address meaningless.
+const (
+	MinPrefixV4 = 16
+	MinPrefixV6 = 32
+)
+
+// Prefix lengths below these are accepted but logged as a warning at startup.
+const (
+	warnPrefixV4 = 24
+	warnPrefixV6 = 48
 )
 
 // PrefixV4 and PrefixV6 are the prefix lengths used by Match. 0 disables
@@ -18,22 +32,49 @@ var (
 	PrefixV6 int
 )
 
-// Validate checks that the prefix lengths are within range for their family.
+// Validate checks that the prefix lengths are 0 (exact match) or within the
+// allowed range for their family.
 func Validate(v4, v6 int) error {
-	if v4 < 0 || v4 > 32 {
-		return fmt.Errorf("security.clientipprefixv4 must be between 0 and 32, got %d", v4)
+	if v4 != 0 && (v4 < MinPrefixV4 || v4 > 32) {
+		return fmt.Errorf("security.clientipprefixv4 must be 0 or between %d and 32, got %d "+
+			"(a shorter prefix would disable the client ip check)", MinPrefixV4, v4)
 	}
-	if v6 < 0 || v6 > 128 {
-		return fmt.Errorf("security.clientipprefixv6 must be between 0 and 128, got %d", v6)
+	if v6 != 0 && (v6 < MinPrefixV6 || v6 > 128) {
+		return fmt.Errorf("security.clientipprefixv6 must be 0 or between %d and 128, got %d "+
+			"(a shorter prefix would disable the client ip check)", MinPrefixV6, v6)
 	}
 	return nil
 }
 
+// LogConfig logs at startup whether prefix matching is enabled, and warns
+// about prefixes wide enough to weaken the client ip check. It logs nothing
+// when both prefixes are 0.
+func LogConfig(v4, v6 int) {
+	if v4 == 0 && v6 == 0 {
+		return
+	}
+	log.Printf("Client ip prefix matching is enabled: security.clientipprefixv4 /%d, "+
+		"security.clientipprefixv6 /%d (0 means exact match)", v4, v6)
+	if v4 != 0 && v4 < warnPrefixV4 {
+		log.Printf("WARNING: security.clientipprefixv4 /%d is wide: a token is valid for every client in "+
+			"that network, often unrelated subscribers behind the same carrier-grade NAT. "+
+			"Use /%d or narrower", v4, warnPrefixV4)
+	}
+	if v6 != 0 && v6 < warnPrefixV6 {
+		log.Printf("WARNING: security.clientipprefixv6 /%d is wide: a token is valid for every client in "+
+			"that network. Use /%d or narrower", v6, warnPrefixV6)
+	}
+}
+
 // Match reports whether a and b identify the same client. Without a
 // configured prefix (or if either value is not an IP address) it is an exact
-// string comparison. Otherwise both addresses must be of the same family
+// string comparison. An empty address never matches, not even another empty
+// one. Otherwise both addresses must be of the same family
 // (IPv4-mapped IPv6 addresses count as IPv4) and share the configured prefix.
 func Match(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
 	if a == b {
 		return true
 	}

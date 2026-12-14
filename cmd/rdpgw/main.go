@@ -100,6 +100,7 @@ func main() {
 	security.FamilyGatewayAddresses = gatewayIPv4 != nil || gatewayIPv6 != nil
 	clientip.PrefixV4 = conf.Security.ClientIpPrefixV4
 	clientip.PrefixV6 = conf.Security.ClientIpPrefixV6
+	clientip.LogConfig(clientip.PrefixV4, clientip.PrefixV6)
 	security.SigningKey = []byte(conf.Security.PAATokenSigningKey)
 	security.EncryptionKey = []byte(conf.Security.PAATokenEncryptionKey)
 	security.UserEncryptionKey = []byte(conf.Security.UserTokenEncryptionKey)
