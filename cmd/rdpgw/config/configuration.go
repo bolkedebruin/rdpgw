@@ -1,5 +1,7 @@
 package config
 
+//go:generate go run ../../../tools/configdoc -out ../../../docs/configuration.md
+
 import (
 	"fmt"
 	"log"
@@ -74,6 +76,8 @@ const (
 	AuthenticationHeader   = "header"
 )
 
+// Configuration is the configuration of rdpgw. Each field is a section of
+// the YAML file.
 type Configuration struct {
 	Server   ServerConfig   `koanf:"server"`
 	OpenId   OpenIDConfig   `koanf:"openid"`
@@ -84,108 +88,431 @@ type Configuration struct {
 	Client   ClientConfig   `koanf:"client"`
 }
 
+// ServerConfig holds the settings of the listener, TLS, the authentication
+// modes, the session store and the RDP hosts.
 type ServerConfig struct {
+	// GatewayAddress is the public address of the gateway, as clients reach
+	// it. Write it as a host name, as `host:port` or as a URL. Without a
+	// scheme, rdpgw uses https.
+	//
+	// rdpgw writes the host and port of this address into each RDP file as
+	// the gateway host name. With OpenID Connect, the redirect URL for the
+	// IdP is this address with the path `/callback`. With ACME, rdpgw gets a
+	// certificate for this host name.
+	//
+	// Set this key when users download RDP files from rdpgw.
 	GatewayAddress string `koanf:"gatewayaddress"`
-	// GatewayAddressIPv4 and GatewayAddressIPv6 replace GatewayAddress in
-	// rdp files downloaded over that address family. Point each at a name
-	// with only A or only AAAA records: VerifyClientIp binds the token to
-	// the download address, so a dual-stack client must reach the gateway
-	// over the same family. They only apply with Caps.TokenAuth and
-	// Security.VerifyClientIp enabled.
-	GatewayAddressIPv4   string   `koanf:"gatewayaddressipv4"`
-	GatewayAddressIPv6   string   `koanf:"gatewayaddressipv6"`
-	Port                 int      `koanf:"port"`
-	BindAddress          string   `koanf:"bindaddress"`
-	CertFile             string   `koanf:"certfile"`
-	KeyFile              string   `koanf:"keyfile"`
-	Hosts                []string `koanf:"hosts"`
-	HostSelection        string   `koanf:"hostselection"`
-	SessionKey           string   `koanf:"sessionkey"`
-	SessionEncryptionKey string   `koanf:"sessionencryptionkey"`
-	SessionStore         string   `koanf:"sessionstore"`
-	MaxSessionLength     int      `koanf:"maxsessionlength"`
-	SendBuf              int      `koanf:"sendbuf"`
-	ReceiveBuf           int      `koanf:"receivebuf"`
-	Tls                  string   `koanf:"tls"`
-	Authentication       []string `koanf:"authentication"`
-	AuthSocket           string   `koanf:"authsocket"`
-	BasicAuthTimeout     int      `koanf:"basicauthtimeout"`
-	// AllowedDestinationPorts gates the TCP ports `hostselection: any` may
-	// forward to. Empty defaults to {3389}. Ignored for the curated host
-	// modes (roundrobin, signed, unsigned).
+	// GatewayAddressIPv4 replaces Server.GatewayAddress in the RDP files
+	// that clients download over IPv4. Use a host name that has only A
+	// records. With ACME, rdpgw also gets a certificate for this name.
+	//
+	// rdpgw uses this key only when Caps.TokenAuth and
+	// Security.VerifyClientIp are both true. Otherwise it ignores the key
+	// and logs a message. The reason: Security.VerifyClientIp binds the
+	// token to the address that downloads the RDP file. A dual-stack
+	// client must then connect over the same address family.
+	GatewayAddressIPv4 string `koanf:"gatewayaddressipv4"`
+	// GatewayAddressIPv6 replaces Server.GatewayAddress in the RDP files
+	// that clients download over IPv6. Use a host name that has only AAAA
+	// records. The conditions of Server.GatewayAddressIPv4 also apply to
+	// this key.
+	GatewayAddressIPv6 string `koanf:"gatewayaddressipv6"`
+	// Port is the TCP port of the listener for clients and browsers.
+	Port int `koanf:"port"`
+	// BindAddress is the IP address of the listener. Empty means all
+	// addresses of the host. The ACME listener on port 80 also uses this
+	// address.
+	//configdoc:default all addresses
+	BindAddress string `koanf:"bindaddress"`
+	// CertFile is the path of the TLS certificate file in PEM format. Put
+	// the intermediate certificates after the server certificate in the
+	// same file.
+	//
+	// Set Server.CertFile and Server.KeyFile together. When one of the two
+	// is empty, rdpgw uses ACME.
+	//
+	// Warning: when rdpgw cannot load the files, it logs `Cannot load
+	// certfile or keyfile` and continues without a usable certificate. It
+	// does not use ACME in this case. TLS connections then fail.
+	CertFile string `koanf:"certfile"`
+	// KeyFile is the path of the private key file for Server.CertFile, in
+	// PEM format.
+	KeyFile string `koanf:"keyfile"`
+	// Hosts is the list of RDP hosts that users can connect to. Write each
+	// entry as `host:port`, for example `10.0.0.5:3389`. The gateway compares
+	// the host and port that the client requests with these entries.
+	//
+	// In an entry, rdpgw replaces `{{ preferred_username }}` with the user
+	// name. With Server.HostSelection `any`, the web interface shows the
+	// entries, but the gateway does not limit connections to them.
+	//configdoc:required Always. rdpgw stops with `Not enough hosts to connect to specified` when the list is empty, also with Server.HostSelection `any`.
+	Hosts []string `koanf:"hosts"`
+	// HostSelection sets how rdpgw selects the RDP host:
+	//   - `roundrobin`: rdpgw selects a random entry of Server.Hosts for each
+	//     RDP file.
+	//   - `unsigned`: the user selects the host with the `host` parameter of
+	//     `/connect`. The value must be an entry of Server.Hosts.
+	//   - `signed`: the `host` parameter of `/connect` holds a JWT, signed with
+	//     Security.QueryTokenSigningKey. The subject of the token must be an
+	//     entry of Server.Hosts. Not supported for gateway connections in
+	//     this version: the gateway refuses all channels in `signed` mode.
+	//   - `any`: the user selects any host with the `host` parameter of
+	//     `/connect`. Server.AllowedDestinationPorts and
+	//     Server.AllowPrivateDestinations limit the destinations.
+	//
+	// With Caps.TokenAuth set to false, the client selects the host itself.
+	// The gateway then accepts each entry of Server.Hosts for `roundrobin`
+	// and `unsigned`. For `any`, the gateway accepts each destination that
+	// Server.AllowedDestinationPorts and Server.AllowPrivateDestinations
+	// allow. For `signed` and unknown values, the gateway refuses all
+	// channels.
+	//
+	// Security: with `any`, each authenticated user can reach each public
+	// host on an allowed port. Use `any` only when users must reach hosts
+	// that you do not know in advance.
+	HostSelection string `koanf:"hostselection"`
+	// SessionKey is the key that authenticates the session cookie. Use
+	// exactly 32 characters. Set the same value on all rdpgw instances. See
+	// the section about secrets.
+	//configdoc:default random at each start
+	SessionKey string `koanf:"sessionkey"`
+	// SessionEncryptionKey is the key that encrypts the session cookie. Use
+	// exactly 32 characters. Set the same value on all rdpgw instances. See
+	// the section about secrets.
+	//configdoc:default random at each start
+	SessionEncryptionKey string `koanf:"sessionencryptionkey"`
+	// SessionStore sets where rdpgw keeps the session data of browsers:
+	//   - `cookie`: in an encrypted cookie in the browser.
+	//   - `file`: in files in the temporary directory of the operating system.
+	//     Each rdpgw instance then has its own sessions.
+	//
+	// rdpgw uses `cookie` for all other values. The session cookie expires
+	// 120 seconds after rdpgw last writes it.
+	SessionStore string `koanf:"sessionstore"`
+	// MaxSessionLength is the maximum size of one session file, in bytes.
+	// rdpgw uses it only when Server.SessionStore is `file`. 0 means 8192.
+	//configdoc:default `0` (8192 bytes)
+	MaxSessionLength int `koanf:"maxsessionlength"`
+	// SendBuf sets the size of the socket send buffer (SO_SNDBUF) for
+	// client connections, in bytes. 0 keeps the default of the operating
+	// system. rdpgw applies it only to the websocket transport, not to the
+	// legacy HTTP transport.
+	SendBuf int `koanf:"sendbuf"`
+	// ReceiveBuf sets the size of the socket receive buffer (SO_RCVBUF) for
+	// client connections, in bytes. The conditions of Server.SendBuf also
+	// apply to this key.
+	ReceiveBuf int `koanf:"receivebuf"`
+	// Tls sets the TLS mode of the listener:
+	//   - `disable`: rdpgw serves plain HTTP. Use it only when a reverse proxy
+	//     in front of rdpgw does TLS. RDP clients require TLS.
+	//   - `auto`, and all other values: rdpgw uses Server.CertFile and
+	//     Server.KeyFile when you set both. Otherwise, rdpgw gets a
+	//     certificate from Let's Encrypt with ACME.
+	//
+	// With ACME, rdpgw listens on port 80 for the HTTP-01 challenge and
+	// keeps the certificates in `/tmp/rdpgw`. Port 80 must be open from the
+	// internet. ACME cannot get a certificate for an IP address.
+	//
+	// rdpgw refuses to start with `disable` when Server.Authentication
+	// contains `local` or `basic`.
+	Tls string `koanf:"tls"`
+	// Authentication is the list of authentication modes. The values are
+	// case-sensitive. rdpgw ignores values that it does not know.
+	//   - `openid`: users sign in at an OpenID Connect IdP in a browser. Then
+	//     they download an RDP file from `/connect`. Requires Caps.TokenAuth.
+	//   - `local`: the client sends a user name and password with HTTP Basic
+	//     authentication. rdpgw-auth checks them with PAM. `basic` is another
+	//     name for `local`.
+	//   - `ntlm`: the client authenticates with NTLM. rdpgw-auth checks the
+	//     credentials against its `Users` list.
+	//   - `kerberos`: the client authenticates with Kerberos (SPNEGO).
+	//   - `header`: a reverse proxy authenticates the user and sends the user
+	//     name in an HTTP header.
+	//
+	// You can set more than one mode. You cannot set `ntlm` and `kerberos`
+	// together: rdpgw refuses to start.
+	//
+	// rdpgw accepts `openid` together with `local`, `ntlm` or `kerberos` at
+	// start, but this combination does not work. `openid` requires
+	// Caps.TokenAuth, and Caps.TokenAuth applies to every gateway client.
+	// Clients of `local`, `ntlm` and `kerberos` do not get a PAA token from
+	// `/connect`, so the gateway refuses them in the handshake.
+	//
+	// The default is `openid`. Thus, without this key, rdpgw needs
+	// OpenId.ProviderUrl and stops when it cannot reach the IdP.
+	Authentication []string `koanf:"authentication"`
+	// AuthSocket is the path of the Unix socket of rdpgw-auth. rdpgw uses
+	// it for `local` and `ntlm`. Set the same path in the `--socket` flag of
+	// rdpgw-auth.
+	AuthSocket string `koanf:"authsocket"`
+	// BasicAuthTimeout is the time in seconds that rdpgw waits for an answer
+	// from rdpgw-auth. It applies to `local` and `ntlm`.
+	BasicAuthTimeout int `koanf:"basicauthtimeout"`
+	// AllowedDestinationPorts is the list of TCP ports that
+	// Server.HostSelection `any` can connect to. An empty list means port 3389
+	// only. A host without a port means port 3389.
+	//
+	// rdpgw checks the port when it makes the RDP file, and again when the
+	// client opens the channel. rdpgw ignores this key for the other values
+	// of Server.HostSelection.
+	//configdoc:default empty list (port 3389 only)
 	AllowedDestinationPorts []int `koanf:"alloweddestinationports"`
-	// AllowPrivateDestinations, when true, lets `hostselection: any`
-	// forward to loopback, RFC1918, link-local, and IPv6 ULA targets.
-	// Default false.
+	// AllowPrivateDestinations lets Server.HostSelection `any` connect to
+	// loopback, private (RFC 1918 and IPv6 ULA), link-local, unspecified
+	// and multicast addresses. When it is false, rdpgw refuses these
+	// addresses. For a host name, rdpgw refuses the name when one of its
+	// addresses is in these ranges. rdpgw ignores this key for the other
+	// values of Server.HostSelection.
+	//
+	// Security: when it is true, each authenticated user can reach each
+	// host that rdpgw can reach on an allowed port. This includes hosts on
+	// your internal network. Set it to true only when all users can have
+	// this access.
 	AllowPrivateDestinations bool `koanf:"allowprivatedestinations"`
-	// TrustedProxies is the CIDR allow-list of upstream proxies whose
-	// X-Forwarded-For header is honored when deriving the client IP.
-	// Empty (the default) makes the gateway ignore X-Forwarded-For
-	// entirely and use r.RemoteAddr.
+	// TrustedProxies is the list of reverse proxies, as CIDR ranges, for
+	// example `10.0.0.0/24`. When a request comes from an address in these
+	// ranges, rdpgw takes the client IP address from the `X-Forwarded-For`
+	// header. For other requests, rdpgw ignores
+	// `X-Forwarded-For` and uses the TCP peer address. rdpgw stops when an
+	// entry is not a valid CIDR range.
+	//
+	// rdpgw uses the client IP address for Security.VerifyClientIp and to
+	// select Server.GatewayAddressIPv4 or Server.GatewayAddressIPv6.
+	// Header.TrustedProxies is a different key.
+	//
+	// Security: the proxy must replace the `X-Forwarded-For` header that the
+	// client sent, not append to it.
 	TrustedProxies []string `koanf:"trustedproxies"`
 }
 
+// KerberosConfig holds the settings of Kerberos authentication and of the
+// KDC proxy. rdpgw uses this section only when Server.Authentication
+// contains `kerberos`.
 type KerberosConfig struct {
-	Keytab   string `koanf:"keytab"`
+	// Keytab is the path of the keytab file with the key of the service
+	// principal of the gateway. rdpgw stops when it cannot load the file.
+	//configdoc:required When Server.Authentication contains `kerberos`. Message: `kerberos is configured but no keytab was specified`.
+	Keytab string `koanf:"keytab"`
+	// Krb5Conf is the path of the krb5.conf file. The KDC proxy at
+	// `/KdcProxy` uses it to find the KDCs. Empty means `/etc/krb5.conf`. rdpgw
+	// stops when it cannot load the file.
+	//configdoc:default `/etc/krb5.conf`
 	Krb5Conf string `koanf:"krb5conf"`
 }
 
+// OpenIDConfig holds the settings of OpenID Connect authentication. rdpgw
+// uses this section only when Server.Authentication contains `openid`.
+//
+// At the IdP, register the redirect URL `https://<gateway address>/callback`,
+// with the address from Server.GatewayAddress. rdpgw requests the scopes
+// `openid`, `profile` and `email`.
 type OpenIDConfig struct {
-	ProviderUrl  string `koanf:"providerurl"`
-	ClientId     string `koanf:"clientid"`
+	// ProviderUrl is the issuer URL of the IdP. At start, rdpgw reads the
+	// discovery document of the IdP from this URL. When this fails, rdpgw
+	// stops with `Cannot get oidc provider`.
+	//configdoc:required When Server.Authentication contains `openid`.
+	ProviderUrl string `koanf:"providerurl"`
+	// ClientId is the client ID of rdpgw at the IdP. rdpgw accepts only ID
+	// tokens with this client ID in the audience.
+	ClientId string `koanf:"clientid"`
+	// ClientSecret is the client secret of rdpgw at the IdP.
 	ClientSecret string `koanf:"clientsecret"`
-	// UsernameClaim is the ID token claim that holds the username. When it is
-	// empty, the first of preferred_username, unique_name, upn and username
-	// that is present is used.
+	// UsernameClaim is the claim of the ID token that holds the user name.
+	// When it is empty, rdpgw uses the first claim that is present of
+	// `preferred_username`, `unique_name`, `upn` and `username`.
+	//
+	// rdpgw accepts the `email` claim only when the `email_verified` claim
+	// is true. Many IdPs let users change their email address.
 	UsernameClaim string `koanf:"usernameclaim"`
 }
 
+// HeaderConfig holds the settings of header authentication. A reverse proxy
+// authenticates the user and sends the identity in HTTP headers. rdpgw uses
+// this section only when Server.Authentication contains `header`.
+//
+// rdpgw reads the headers only for the web interface, `/connect` and
+// `/api/v1`. On the gateway endpoint, the PAA token in the RDP file
+// authenticates the client. Thus keep Caps.TokenAuth set to true.
 type HeaderConfig struct {
-	UserHeader      string `koanf:"userheader"`
-	UserIdHeader    string `koanf:"useridheader"`
-	EmailHeader     string `koanf:"emailheader"`
+	// UserHeader is the name of the HTTP header that holds the user name,
+	// for example `X-Forwarded-User`.
+	//configdoc:required When Server.Authentication contains `header`. Message: `header authentication is configured but no user header was specified`.
+	UserHeader string `koanf:"userheader"`
+	// UserIdHeader is the name of an optional HTTP header that holds a user
+	// ID. rdpgw stores the value with the identity of the user.
+	UserIdHeader string `koanf:"useridheader"`
+	// EmailHeader is the name of an optional HTTP header that holds the
+	// email address of the user.
+	EmailHeader string `koanf:"emailheader"`
+	// DisplayNameHeader is the name of an optional HTTP header that holds
+	// the display name of the user.
 	DisplayNameHeader string `koanf:"displaynameheader"`
-	// TrustedProxies is the CIDR allow-list of upstream proxies allowed to
-	// stamp UserHeader (and friends). Empty disables header auth at runtime.
-	TrustedProxies  []string `koanf:"trustedproxies"`
+	// TrustedProxies is the list of proxies, as CIDR ranges, that can send
+	// Header.UserHeader. rdpgw accepts the headers only when the TCP peer
+	// address of the request is in these ranges. rdpgw does not use
+	// `X-Forwarded-For` for this check. rdpgw stops when an entry is not a
+	// valid CIDR range.
+	//
+	// Security: each host in these ranges can sign in as any user. Make the
+	// ranges as small as possible. Configure the proxy to remove these
+	// headers from client requests.
+	//configdoc:required When Server.Authentication contains `header`. Message: `` header authentication is enabled but `header.trustedproxies` is empty; refusing to start in an exploitable configuration ``.
+	TrustedProxies []string `koanf:"trustedproxies"`
 }
 
+// RDGCapsConfig holds the capabilities and policies that the gateway sends
+// to the client in the RD Gateway protocol.
+//
+// Security: the client enforces Caps.IdleTimeout and the redirection keys.
+// rdpgw only sends them. A modified client can ignore them. To enforce a
+// redirection policy, also configure it on the RDP host.
 type RDGCapsConfig struct {
-	SmartCardAuth   bool `koanf:"smartcardauth"`
-	TokenAuth       bool `koanf:"tokenauth"`
-	IdleTimeout     int  `koanf:"idletimeout"`
-	RedirectAll     bool `koanf:"redirectall"`
+	// SmartCardAuth tells the client in the handshake that the gateway
+	// accepts smart card authentication. rdpgw does not check a smart card
+	// itself.
+	SmartCardAuth bool `koanf:"smartcardauth"`
+	// TokenAuth makes the gateway require a PAA token from each client.
+	// rdpgw puts the token in each RDP file that it serves from `/connect`.
+	// The token holds the user name, the RDP host and the client IP
+	// address. It expires after 5 minutes. The gateway connects the client
+	// only to the RDP host in the token.
+	//
+	// `openid` requires true. rdpgw refuses to start otherwise. Keep true
+	// with `header`, because the token is the only authentication on the
+	// gateway endpoint for `openid` and `header`.
+	//
+	// `local`, `ntlm` and `kerberos` have no `/connect`. Thus their clients
+	// have no token. When Server.Authentication contains only these modes,
+	// set false. With true, the gateway refuses these clients in the
+	// handshake, with a message that ends in "the client does not support
+	// them". These modes authenticate the client on the gateway endpoint.
+	// With false, `/connect` does not work.
+	TokenAuth bool `koanf:"tokenauth"`
+	// IdleTimeout is the idle time in minutes after which the client must
+	// disconnect. 0 means no limit. rdpgw does not close idle connections
+	// itself.
+	IdleTimeout int `koanf:"idletimeout"`
+	// RedirectAll tells the client that it can redirect all device types.
+	// When it is true, rdpgw ignores the `Caps.Enable*` keys.
+	// Caps.DisableRedirect has priority over this key.
+	RedirectAll bool `koanf:"redirectall"`
+	// DisableRedirect tells the client to disable all device redirection.
+	// This key has priority over all other redirection keys.
 	DisableRedirect bool `koanf:"disableredirect"`
+	// EnableClipboard tells the client that it can redirect the clipboard.
+	// rdpgw ignores it when Caps.RedirectAll or Caps.DisableRedirect is
+	// true.
 	EnableClipboard bool `koanf:"enableclipboard"`
-	EnablePrinter   bool `koanf:"enableprinter"`
-	EnablePort      bool `koanf:"enableport"`
-	EnablePnp       bool `koanf:"enablepnp"`
-	EnableDrive     bool `koanf:"enabledrive"`
+	// EnablePrinter tells the client that it can redirect printers. The
+	// conditions of Caps.EnableClipboard also apply to this key.
+	EnablePrinter bool `koanf:"enableprinter"`
+	// EnablePort tells the client that it can redirect serial and parallel
+	// ports. The conditions of Caps.EnableClipboard also apply to this key.
+	EnablePort bool `koanf:"enableport"`
+	// EnablePnp tells the client that it can redirect Plug and Play
+	// devices. The conditions of Caps.EnableClipboard also apply to this
+	// key.
+	EnablePnp bool `koanf:"enablepnp"`
+	// EnableDrive tells the client that it can redirect drives. The
+	// conditions of Caps.EnableClipboard also apply to this key.
+	EnableDrive bool `koanf:"enabledrive"`
 }
 
+// SecurityConfig holds the keys of the tokens that rdpgw makes and checks,
+// and the check of the client IP address. See the section about secrets.
 type SecurityConfig struct {
-	PAATokenEncryptionKey  string `koanf:"paatokenencryptionkey"`
-	PAATokenSigningKey     string `koanf:"paatokensigningkey"`
+	// PAATokenEncryptionKey has no effect in this version. rdpgw signs PAA
+	// tokens with Security.PAATokenSigningKey but does not encrypt them.
+	// rdpgw still refuses to start when it has an example value.
+	//configdoc:default random at each start
+	PAATokenEncryptionKey string `koanf:"paatokenencryptionkey"`
+	// PAATokenSigningKey is the HMAC-SHA256 key that signs and checks the
+	// PAA tokens of Caps.TokenAuth. Use exactly 32 characters. Set the same
+	// value on all rdpgw instances.
+	//configdoc:default random at each start
+	PAATokenSigningKey string `koanf:"paatokensigningkey"`
+	// UserTokenEncryptionKey is the key that encrypts user tokens. Use
+	// exactly 32 characters. rdpgw uses it only when
+	// Security.EnableUserToken is true.
+	//configdoc:default random at each start when Security.EnableUserToken is true, else empty
 	UserTokenEncryptionKey string `koanf:"usertokenencryptionkey"`
-	UserTokenSigningKey    string `koanf:"usertokensigningkey"`
-	QueryTokenSigningKey   string `koanf:"querytokensigningkey"`
-	QueryTokenIssuer       string `koanf:"querytokenissuer"`
-	VerifyClientIp         bool   `koanf:"verifyclientip"`
-	EnableUserToken        bool   `koanf:"enableusertoken"`
+	// UserTokenSigningKey is an optional HMAC-SHA256 key. When you set it,
+	// rdpgw signs each user token before it encrypts the token. A signed
+	// token is longer. rdpgw logs a warning when a token is longer than 511
+	// characters.
+	UserTokenSigningKey string `koanf:"usertokensigningkey"`
+	// QueryTokenSigningKey is the HMAC-SHA256 key that checks the host
+	// tokens of Server.HostSelection `signed`. rdpgw accepts each value that
+	// is not empty. Use at least 32 random characters.
+	//configdoc:required When Server.HostSelection is `signed`. Message: `` host selection is set to `signed` but `querytokensigningkey` is not set ``.
+	QueryTokenSigningKey string `koanf:"querytokensigningkey"`
+	// QueryTokenIssuer is the issuer (`iss` claim) that rdpgw requires in the
+	// host tokens of Server.HostSelection `signed`. When it is empty, rdpgw
+	// accepts each issuer.
+	QueryTokenIssuer string `koanf:"querytokenissuer"`
+	// VerifyClientIp makes the gateway check that the client connects from
+	// the IP address that downloaded the RDP file. The gateway refuses the
+	// client when the addresses are different. rdpgw uses this key only
+	// when Caps.TokenAuth is true.
+	//
+	// Behind a reverse proxy, set Server.TrustedProxies. Otherwise, rdpgw
+	// sees the address of the proxy for all clients.
+	//
+	// Security: when it is false, a person who gets the RDP file can use it
+	// from a different address until the token expires.
+	VerifyClientIp bool `koanf:"verifyclientip"`
+	// EnableUserToken makes rdpgw make an encrypted user token for each RDP
+	// file. rdpgw replaces `{{ token }}` in Client.UsernameTemplate with the
+	// token. The token holds the user name and expires after 5 minutes.
+	//
+	// The endpoint `/tokeninfo?access_token=<token>` decrypts a token and
+	// returns its claims as JSON. It requires no other authentication.
+	EnableUserToken bool `koanf:"enableusertoken"`
 }
 
+// ClientConfig holds the settings of the RDP files that rdpgw serves from
+// `/connect`.
 type ClientConfig struct {
+	// Defaults is the path of an RDP file that rdpgw uses as the template
+	// for each RDP file that it serves. rdpgw reads the file at each
+	// download. rdpgw always sets the user name, the domain, the full
+	// address and the gateway settings itself. Empty means built-in
+	// defaults. When rdpgw cannot read the file, the download fails with
+	// `unable to load RDP template`.
+	//configdoc:default built-in defaults
 	Defaults string `koanf:"defaults"`
-	// kept for backwards compatibility
+	// UsernameTemplate sets the user name in the RDP file. rdpgw replaces
+	// `{{ username }}` with the user name. With Security.EnableUserToken,
+	// rdpgw replaces `{{ token }}` with the user token. Empty means the user
+	// name.
+	//
+	// The template must contain `{{ username }}`. Otherwise, each download
+	// fails with `invalid server configuration`.
 	UsernameTemplate string `koanf:"usernametemplate"`
-	SplitUserDomain  bool   `koanf:"splituserdomain"`
-	NoUsername       bool   `koanf:"nousername"`
-	SigningCert      string `koanf:"signingcert"`
-	SigningKey       string `koanf:"signingkey"`
-	// RdpOverridableKeys is the operator allow-list of RDP setting keys that
-	// the /connect endpoint may override from URL query parameters. Empty
-	// disables URL-based overrides. Entries are normalized (lowercase, no
-	// whitespace), so "use multimon" and "usemultimon" are equivalent.
+	// SplitUserDomain splits a user name of the form `user@domain`. rdpgw
+	// writes `user` as the user name and `domain` as the domain in the RDP
+	// file. The PAA token also holds only `user`.
+	SplitUserDomain bool `koanf:"splituserdomain"`
+	// NoUsername makes rdpgw leave the user name and the domain out of the
+	// RDP file.
+	NoUsername bool `koanf:"nousername"`
+	// SigningCert is the path of a certificate file in PEM format. rdpgw
+	// signs each RDP file with this certificate. Set Client.SigningCert and
+	// Client.SigningKey together. rdpgw stops when it cannot load them.
+	SigningCert string `koanf:"signingcert"`
+	// SigningKey is the path of the private key file for
+	// Client.SigningCert, in PEM format.
+	SigningKey string `koanf:"signingkey"`
+	// RdpOverridableKeys is the list of RDP settings that users can set with
+	// query parameters of `/connect`, for example `/connect?usemultimon=1`.
+	// An empty list disables these overrides. rdpgw compares the names in
+	// lower case and without spaces. Thus `use multimon` and `usemultimon`
+	// are the same.
+	//
+	// rdpgw refuses a download with a query parameter that is an RDP
+	// setting but not in this list. rdpgw sets the gateway settings, the
+	// full address and the user name after the overrides. Users cannot
+	// change these.
 	RdpOverridableKeys []string `koanf:"rdpoverridablekeys"`
 }
 
