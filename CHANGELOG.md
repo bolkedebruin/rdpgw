@@ -15,6 +15,17 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
   The configuration reference (`docs/configuration.md`) is generated from the code.
 - The NTLM documentation says that Microsoft deprecated NTLM. rdpgw keeps NTLM for clients that cannot use Kerberos.
 
+## [3.1.5] - 2026-12-14
+
+### Fixed
+
+- Clients that use the legacy HTTP transport can connect when `openid` or `header` is the only authentication method.
+  With `Caps.TokenAuth`, the two requests of a session match when they have no user name and the same client IP address. (#236)
+
+### Changed
+
+- `coreos/go-oidc` v3.22.0, `google.golang.org/grpc` v1.83.1 and `go-jose/v4` v4.1.8. go-jose v3 is no longer a dependency. (#237)
+
 ## [3.1.4] - 2026-12-14
 
 ### Security
@@ -132,7 +143,8 @@ This is a security-hardening release. A 2.x configuration can need changes befor
 - Malformed packets, concurrent connection tracking and short `Authorization` headers no longer crash the gateway. (#186)
 - The gateway access token is smaller, does not contain the IdP access token, and has its own audience. (#187)
 
-[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.1.4...HEAD
+[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.1.5...HEAD
+[3.1.5]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.5
 [3.1.4]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.4
 [3.1.3]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.3
 [3.1.2]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.2

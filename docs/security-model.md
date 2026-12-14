@@ -121,7 +121,8 @@ With `any`, the user selects the host. The destination policy limits the choice:
 
 The legacy HTTP transport uses two HTTP connections for one tunnel, with the same `Rdg-Connection-Id` header.
 rdpgw attaches the second connection only if it has the same user name and client IP address as the first.
-In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+With `Caps.TokenAuth`, two connections without a user name also match if they have the same client IP address. The PAA token in the tunnel then authenticates the client.
+In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Upgrade to 3.1.5 or later.
 
 ### Untrusted callers of rdpgw-auth
 

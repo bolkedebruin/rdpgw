@@ -3,7 +3,7 @@
 This page shows which RDP clients work with which rdpgw authentication mode and transport.
 Use it to select an authentication mode for your clients. To configure a mode, see [the documentation home](index.md#choose-an-authentication-mode).
 
-The page applies to rdpgw 3.1.4. Each cell gives its evidence:
+The page applies to rdpgw 3.1.5. Each cell gives its evidence:
 
 - **code**: the rdpgw code decides the result. We name the file.
 - **#N**: a user or the maintainer reported the result in GitHub issue N.
@@ -60,7 +60,7 @@ rdpgw supports two transports on `/remoteDesktopGateway/` (`cmd/rdpgw/protocol/g
 
 - **WebSocket.** The client sends `RDG_OUT_DATA` with the WebSocket upgrade headers. All current clients in the matrix use it.
 - **Legacy HTTP.** The client sends two long requests, `RDG_OUT_DATA` and `RDG_IN_DATA`. rdpgw uses it when the request has no upgrade headers. Microsoft Remote Desktop for Mac 10.7.2 and 10.7.3 used only this transport ([#26](https://github.com/bolkedebruin/rdpgw/issues/26)).
-  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Upgrade to 3.1.5 or later.
 
 rdpgw does not support the UDP transport of RD Gateway ([#53](https://github.com/bolkedebruin/rdpgw/issues/53)) or RPC over HTTP.
 A reverse proxy that removes the upgrade headers moves all clients to the legacy transport. See [reverse proxy](reverse-proxy.md#http11-and-the-websocket-upgrade).

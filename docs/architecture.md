@@ -100,7 +100,7 @@ It uses one of two transports:
 - **WebSocket.** The client sends `RDG_OUT_DATA` with an `Upgrade: websocket` header. One connection carries both directions.
 - **Legacy HTTP.** The client opens two long HTTP requests, `RDG_OUT_DATA` and `RDG_IN_DATA`, with the same `Rdg-Connection-Id` header.
   Both requests must reach the same rdpgw instance.
-  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Upgrade to 3.1.5 or later.
 
 Then the client and rdpgw exchange RD Gateway messages in this sequence:
 
@@ -170,7 +170,7 @@ You can run more than one rdpgw instance behind a load balancer. Make sure of th
 
 - All instances use the same keys. Otherwise an instance cannot check a token from another instance. See [the security model](security-model.md#keys).
 - The legacy HTTP transport needs both requests of one tunnel on the same instance. Use sticky sessions, or make sure that clients use WebSocket.
-  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Upgrade to 3.1.5 or later.
 - `ntlm` needs all messages of one handshake on the same rdpgw-auth instance and the same upstream connection.
   See [the reverse proxy guide](reverse-proxy.md).
 

@@ -88,8 +88,8 @@ See [troubleshooting](troubleshooting.md#cannot-upgrade-connection-to-websocket-
 We tested the examples in this guide with the WebSocket transport only.
 This guide does not verify the legacy transport through a proxy.
 If a client uses the legacy transport, both requests of one session must reach the same rdpgw instance.
-They must come from the same client IP address and the same user.
-In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+They must come from the same client IP address, and with the same user if the requests have one.
+In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Upgrade to 3.1.5 or later.
 
 ### Timeouts and buffering
 
@@ -107,7 +107,7 @@ HAProxy closed it after `timeout client` and `timeout server` when `timeout tunn
 rdpgw compares client IP addresses in two places:
 
 - With `Caps.TokenAuth` and `Security.VerifyClientIp` (both on by default), the token in the RDP file contains the IP address that downloaded the file. The gateway tunnel must come from the same IP address. See [`Security.VerifyClientIp`](configuration.md#securityverifyclientip).
-- The legacy transport pairs its two requests only when they come from the same IP address and the same user.
+- The legacy transport pairs its two requests only when they come from the same IP address, and with the same user if the requests have one.
 
 Behind a proxy, the TCP peer of rdpgw is the proxy.
 rdpgw uses the `X-Forwarded-For` header only when the TCP peer is in [`Server.TrustedProxies`](configuration.md#servertrustedproxies).
