@@ -293,6 +293,10 @@ func Load(configFile string) Configuration {
 		log.Fatalf("openid is configured but tokenauth disabled")
 	}
 
+	if Conf.Server.OpenIDEnabled() && Conf.Server.HeaderEnabled() {
+		log.Fatalf("openid and header authentication cannot be enabled together")
+	}
+
 	if err := checkHeaderTokenAuth(&Conf); err != nil {
 		log.Fatalf("%s", err)
 	}

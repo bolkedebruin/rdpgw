@@ -11,6 +11,12 @@ now split a value at spaces. Text options keep the value as it is. Before
 3.1.3 rdpgw ignored such a value, so check that the value is what you
 want.
 
+### `openid` and `header` together are refused
+
+With `openid` and `header` both in `Server.Authentication`, the gateway
+endpoint refused every client. rdpgw now does not start with this
+combination. Keep one of the two.
+
 ## Upgrading from 3.1.2 to 3.1.3
 
 ### Configuration errors stop the gateway at start
