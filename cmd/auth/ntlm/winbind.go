@@ -2,6 +2,7 @@ package ntlm
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -113,6 +114,7 @@ type winbindContext struct {
 	hasSlot bool
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
+	stderr  *logWriter
 	lines   chan helperLine
 	done    chan struct{}
 	closed  bool
@@ -133,7 +135,8 @@ func (c *winbindContext) start() error {
 	if err != nil {
 		return fmt.Errorf("winbind: cannot open stdout of ntlm_auth: %w", err)
 	}
-	cmd.Stderr = &logWriter{prefix: "ntlm_auth: "}
+	c.stderr = &logWriter{prefix: "ntlm_auth: "}
+	cmd.Stderr = c.stderr
 	// Bound cmd.Wait() even if a grandchild of ntlm_auth keeps the pipes
 	// open after the helper itself was killed.
 	cmd.WaitDelay = time.Second
@@ -341,18 +344,74 @@ func (c *winbindContext) Close() {
 		_ = c.cmd.Process.Kill()
 		<-done
 	}
+	c.stderr.Flush()
 }
 
-// logWriter forwards ntlm_auth's stderr to the standard logger.
+const (
+	// maxHelperLogLine is the longest line of ntlm_auth's stderr that is
+	// logged whole; a longer one is cut.
+	maxHelperLogLine = 1024
+	// maxHelperLogBytes and maxHelperLogLines are how much of the stderr
+	// of one ntlm_auth process is logged. What follows is dropped.
+	maxHelperLogBytes = 8192
+	maxHelperLogLines = 64
+)
+
+// logWriter forwards the stderr of one ntlm_auth process to the standard
+// logger, a line at a time. A line may arrive in several writes. It is
+// logged quoted, so that what the helper prints cannot forge a log entry
+// or send control characters to a terminal, and the amount is bounded:
+// part of what ntlm_auth prints may come from the client.
 type logWriter struct {
 	prefix string
+
+	mu         sync.Mutex
+	line       []byte
+	cut        bool // the line was longer than maxHelperLogLine
+	logged     int  // bytes
+	lines      int
+	suppressed bool
 }
 
 func (w *logWriter) Write(p []byte) (int, error) {
-	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
-		if line != "" {
-			log.Printf("%s%s", w.prefix, line)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, b := range p {
+		switch {
+		case b == '\n':
+			w.logLine()
+		case len(w.line) < maxHelperLogLine:
+			w.line = append(w.line, b)
+		default:
+			w.cut = true
 		}
 	}
 	return len(p), nil
+}
+
+// Flush logs what the helper wrote after its last newline.
+func (w *logWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.logLine()
+}
+
+func (w *logWriter) logLine() {
+	line, cut := bytes.TrimRight(w.line, "\r"), w.cut
+	w.line, w.cut = w.line[:0], false
+	if (len(line) == 0 && !cut) || w.suppressed {
+		return
+	}
+	if w.logged+len(line) > maxHelperLogBytes || w.lines == maxHelperLogLines {
+		w.suppressed = true
+		log.Printf("%sfurther output of this process is not logged", w.prefix)
+		return
+	}
+	w.logged += len(line)
+	w.lines++
+	if cut {
+		log.Printf("%s%q (cut after %d bytes)", w.prefix, line, maxHelperLogLine)
+		return
+	}
+	log.Printf("%s%q", w.prefix, line)
 }

@@ -24,6 +24,7 @@ import (
 // The code of every request is appended to $FAKE_REQUESTS_FILE.
 const fakeNtlmAuth = `#!/bin/sh
 echo "$@" > "$FAKE_ARGS_FILE"
+if [ -n "$FAKE_STDERR" ]; then printf '%s' "$FAKE_STDERR" >&2; fi
 while read -r code payload; do
   echo "$code" >> "$FAKE_REQUESTS_FILE"
   decoded=$(printf '%s' "$payload" | base64 -d 2>/dev/null | tr -d '\000')
