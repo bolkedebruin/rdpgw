@@ -57,7 +57,7 @@ A value in the configuration file always overrides the default, also when its sp
 
 Applies to: deployments that use the web pages, for example with OpenID Connect or header authentication.
 
-rdpgw accepts the session cookie for 120 seconds after it sets the cookie.
+rdpgw accepts the session cookie for 120 seconds after it last writes the cookie.
 The browser also deletes the cookie after 120 seconds.
 The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes.
 Thus, serve the web pages over HTTPS or from `localhost`.
@@ -77,7 +77,7 @@ If you do not, rdpgw uses the address of the nearest proxy that is not in the li
 Applies to: deployments with `Server.HostSelection: any`.
 
 rdpgw applies the destination policy to each address that it connects to, after name resolution.
-The policy also refuses the shared address space `100.64.0.0/10`, and NAT64 addresses of private IPv4 ranges.
+The policy also refuses the shared address space `100.64.0.0/10`, and addresses in the NAT64 prefix `64:ff9b::/96` that contain a non-public IPv4 address.
 To allow them, set `Server.AllowPrivateDestinations: true`.
 
 ## Upgrading from 3.1.1 to 3.1.2
@@ -88,7 +88,7 @@ Applies to: deployments with `Server.HostSelection: any`.
 
 Before 3.1.2, rdpgw checked the destination policy of `any` mode only when it made the RDP file.
 From 3.1.2, rdpgw also checks it when the client opens the connection, also with `Caps.TokenAuth: false`.
-The policy refuses private, loopback and link-local destinations, and ports that are not in `Server.AllowedDestinationPorts`.
+The policy refuses loopback, private, link-local, unspecified and multicast destinations, and ports that are not in `Server.AllowedDestinationPorts`.
 
 If you use `Caps.TokenAuth: false` and connect to private hosts on purpose, set `Server.AllowPrivateDestinations: true`.
 Add each port other than 3389 to `Server.AllowedDestinationPorts`.
@@ -134,7 +134,7 @@ Applies to: deployments with `header` authentication.
 
 Header authentication previously trusted any request that carried the
 configured user header. Any client that reached rdpgw directly could
-log in as any user by setting that header.
+sign in as any user by setting that header.
 
 When header authentication is enabled, rdpgw now refuses to start if
 `Header.TrustedProxies` is empty, and requests from outside those CIDRs
@@ -157,12 +157,12 @@ Applies to: deployments where users download RDP files (`Caps.TokenAuth: true`).
 The gateway access token in downloaded RDP files has a new format.
 Files downloaded before the upgrade are rejected. Download a new one.
 
-### OIDC logins without a username claim are rejected
+### OpenID Connect sign-ins without a user name claim are rejected
 
 Applies to: deployments with `openid` authentication.
 
 When the ID token had none of `preferred_username`, `unique_name`,
-`upn` or `username`, the login could continue with an empty username.
+`upn` or `username`, the sign-in could continue with an empty user name.
 It now fails with `403`. If your provider only sends `email` (Google),
 set `OpenId.UsernameClaim: email`. See
 [docs/openid-authentication.md](docs/openid-authentication.md).
@@ -208,7 +208,7 @@ These literal values appearing in `Server.SessionKey`,
 `Security.UserTokenEncryptionKey`, or `Security.QueryTokenSigningKey`
 will now cause rdpgw to refuse to start:
 
-```
+```text
 thisisasessionkeyreplacethisjetzt
 thisisasessionkeyreplacethisjetz
 thisisasessionkeyreplacethisnunu!
@@ -219,7 +219,7 @@ thisisasessionencryptionkey12345
 These are the published example values from `README.md` and the dev
 compose files. Replace them with unique 32-character strings.
 
-### `rdpgw-auth` only accepts connections from the daemon's own UID by default
+### `rdpgw-auth` only accepts connections from its own UID by default
 
 Applies to: deployments with `local` or `ntlm` authentication, where rdpgw and rdpgw-auth run as different users.
 
@@ -235,7 +235,7 @@ Two changes:
 If `rdpgw` and `rdpgw-auth` run as the same user, no action is
 required. Otherwise, list the gateway's UID (or a shared GID):
 
-```
+```sh
 ./rdpgw-auth -s /tmp/rdpgw-auth.sock --allow-uid 1001
 ./rdpgw-auth -s /tmp/rdpgw-auth.sock --allow-gid 1100
 ```
@@ -312,7 +312,7 @@ rdpgw parses the template file and replaces a few settings, so that the client c
 
 The format of the template file is as follows:
 
-```
+```text
 # <setting>:<type i or s>:<value>
 domain:s:testdomain
 connection type:i:2

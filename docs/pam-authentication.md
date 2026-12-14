@@ -129,7 +129,7 @@ You can give `--allow-uid` and `--allow-gid` more than one time.
 ## Configure rdpgw
 
 1. Copy [examples/rdpgw-local.yaml](https://github.com/bolkedebruin/rdpgw/blob/master/examples/rdpgw-local.yaml) to `rdpgw.yaml`.
-    The minimum configuration is:
+    Set `AuthSocket` to the socket path of rdpgw-auth. The minimum configuration is:
 
     ```yaml
     Server:
@@ -152,12 +152,12 @@ You can give `--allow-uid` and `--allow-gid` more than one time.
 5. Put the RDP hosts in [`Server.Hosts`](configuration.md#serverhosts).
     Use the host name and the port, for example `rdp-host.example.com:3389`.
     The client sends the host name and the port, and rdpgw compares the full value.
-6. Run rdpgw as a user in the group `rdpgw`, and start it.
+6. Run rdpgw with `rdpgw` as its primary group, for example with `Group=rdpgw` in its systemd unit. Then start it.
 
 ### Run rdpgw in a container
 
 The container image runs rdpgw and rdpgw-auth as UID 1001.
-The image has no user accounts except `rdpgw`, and `pam_unix` cannot read `/etc/shadow` as UID 1001.
+The image has no accounts for your users, and `pam_unix` cannot read `/etc/shadow` as UID 1001.
 Thus rdpgw-auth in the image cannot verify the passwords of your users.
 
 Run rdpgw-auth on the host, and give the socket directory to the container:
@@ -235,7 +235,10 @@ For example, the account is locked or expired.
 
 ### The client asks for the password again and again
 
-The client does not support Basic authentication. See the client list at the top of this page.
+PAM refused the password, or the client does not support Basic authentication.
+
+1. Look in the rdpgw-auth log for `Authentication for user:` or `Account authorization for user:`.
+2. If the log has no entry for the user, see the client list at the top of this page.
 
 ## Security notes
 

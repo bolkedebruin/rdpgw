@@ -50,7 +50,10 @@ You set the mode in [`Server.Authentication`](configuration.md#serverauthenticat
 
 When `openid` or `header` is the only mode, the gateway endpoint does not ask for HTTP authentication.
 The PAA token is then the only proof of identity on that endpoint.
-When you enable `openid` together with another mode, the gateway endpoint asks for both: HTTP authentication and the PAA token.
+Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
+When you enable `openid` together with `kerberos`, `local` or `ntlm`, the gateway endpoint asks for both: HTTP authentication and the PAA token.
+The client must use an RDP file from `/connect`, because only that file holds the PAA token.
+A client without such a file cannot connect, also with a valid HTTP login.
 
 rdpgw does not start with `kerberos` and `ntlm` together. Both use the `Negotiate` scheme.
 
@@ -93,14 +96,14 @@ With `Security.VerifyClientIp`, a dual-stack client must use the same address fa
 ### Connections to hosts that the operator did not allow
 
 [`Server.HostSelection`](configuration.md#serverhostselection) sets which RDP hosts a user can reach.
-rdpgw checks the host twice: when it makes the RDP file at `/connect`, and when the client opens the channel.
+rdpgw checks the host when it makes the RDP file at `/connect`, and again when the client opens the channel.
 
 | Value | At `/connect` | When the channel opens |
 |---|---|---|
 | `roundrobin` (default) | rdpgw selects a random host from `Server.Hosts`. | The host must be in `Server.Hosts`. |
 | `unsigned` | The `host` query parameter must be in `Server.Hosts`. | The host must be in `Server.Hosts`. |
 | `signed` | The `host` query parameter must be a JWT signed with `Security.QueryTokenSigningKey`, and its host must be in `Server.Hosts`. | rdpgw refuses the channel. The channel check does not support `signed` at this time. |
-| `any` | The host must pass the destination policy. | The host must pass the destination policy. |
+| `any` | The host must pass the destination policy. | The host must pass the destination policy. rdpgw also applies the policy to each address that it connects to. |
 
 In `Server.Hosts`, the text `{{ preferred_username }}` changes to the user name. Use this for one host for each user.
 
@@ -108,13 +111,17 @@ With `any`, the user selects the host. The destination policy limits the choice:
 
 - The port must be in [`Server.AllowedDestinationPorts`](configuration.md#serveralloweddestinationports). The default is 3389 only.
 - The address must be public, unless [`Server.AllowPrivateDestinations`](configuration.md#serverallowprivatedestinations) is true.
-  rdpgw refuses loopback, private (RFC 1918 and IPv6 unique local), link-local, unspecified and multicast addresses.
+  rdpgw refuses loopback, private (RFC 1918 and IPv6 unique local), shared (`100.64.0.0/10`), link-local, unspecified and multicast addresses.
+  It also refuses NAT64 addresses (`64:ff9b::/96`) that contain one of these IPv4 addresses.
 - For a host name, every address that the name resolves to must pass.
+- rdpgw applies the policy again to each address that it connects to, after name resolution.
+- A host without a port means port 3389.
 
 ### A second client that attaches to a tunnel
 
 The legacy HTTP transport uses two HTTP connections for one tunnel, with the same `Rdg-Connection-Id` header.
 rdpgw attaches the second connection only if it has the same user name and client IP address as the first.
+In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 ### Untrusted callers of rdpgw-auth
 
@@ -122,7 +129,9 @@ rdpgw-auth checks passwords for any process that can connect to its socket. rdpg
 
 - The socket file has mode 0660.
 - On Linux, rdpgw-auth reads the user ID and the group ID of the process at the other end of the socket.
-  It accepts its own user ID and the IDs that you give with `--allow-uid` and `--allow-gid`. It closes all other connections.
+  It accepts its own user ID, the user IDs that you give with `--allow-uid`, and the primary group IDs that you give with `--allow-gid`. It closes all other connections.
+  rdpgw-auth does not use the supplementary groups of the process.
+- On other operating systems, rdpgw-auth does not do this check.
 
 ### Use of the KDC proxy to reach other hosts
 
@@ -168,8 +177,10 @@ These endpoints answer every client. They do not give access to an RDP host.
 
 ## Keys
 
-Each key must be exactly 32 characters.
-If a key is empty or has a different length, rdpgw makes a random key at start and writes a log message.
+These keys must be exactly 32 characters: `Server.SessionKey`, `Server.SessionEncryptionKey`, `Security.PAATokenSigningKey`, `Security.PAATokenEncryptionKey` and `Security.UserTokenEncryptionKey`.
+If one of these keys is empty or has a different length, rdpgw makes a random key at start and writes a log message.
+For `Security.UserTokenEncryptionKey`, rdpgw does this only if `Security.EnableUserToken` is true.
+`Security.QueryTokenSigningKey` and `Security.UserTokenSigningKey` accept all lengths. rdpgw does not make random values for them. Use at least 32 random characters.
 A random key changes at each restart and is different on each instance. RDP files and sessions from another instance then fail.
 
 rdpgw does not start if a key is one of the placeholder values from earlier example files.
@@ -189,6 +200,9 @@ rdpgw puts it in the user name field of the RDP file, if `Client.UsernameTemplat
 A program on the RDP host can send it to `/tokeninfo` to get the user name.
 
 The session cookie is `RDPGWSESSION`. rdpgw uses [Gorilla sessions](https://github.com/gorilla/sessions) to sign and encrypt it. It holds the identity of the browser session, for example the user name and the sign-in state.
+The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes.
+rdpgw accepts the cookie for 120 seconds after it sets the cookie. The browser also deletes the cookie after 120 seconds.
+If the cookie is older than 120 seconds or rdpgw cannot read it, rdpgw starts a new session.
 With [`Server.SessionStore: file`](configuration.md#serversessionstore), the cookie holds only a session ID.
 The data is then in files in the temporary directory of the system, with mode 0600.
 

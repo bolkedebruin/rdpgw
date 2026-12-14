@@ -282,7 +282,7 @@ func render(gw, auth program, gwFlags, authFlags []cliFlag, envs []envVar) ([]by
 	r.l("A value from the environment overrides the same key in the YAML file.")
 	r.l("rdpgw does not report a key name that it does not know. Check each key name against this page.")
 	r.l("At start, rdpgw logs a message for each key that it replaces with a computed value.")
-	r.l("rdpgw does not start when a value has the wrong type, or when one source sets a key two times. It also stops with a message for each error in the list below.")
+	r.l("rdpgw does not start when a value has the wrong type, or when one source sets a key under two spellings, for example `Tls` and `tls`. It also stops with a message for each error in the list below.")
 	r.p("")
 
 	r.p("### Spelling of keys in the YAML file")
@@ -317,6 +317,7 @@ func render(gw, auth program, gwFlags, authFlags []cliFlag, envs []envVar) ([]by
 	r.p("No valid `server.sessionkey` specified (empty or not 32 characters). Setting to random")
 	r.p("```")
 	r.p("")
+	r.l("rdpgw makes a random `Security.UserTokenEncryptionKey` only when `Security.EnableUserToken` is true. `Security.PAATokenEncryptionKey` has no effect in this version.")
 	r.l("A random key is safe, but it changes at each restart. Sessions and tokens from before the restart then become invalid.")
 	r.l("If you run more than one rdpgw instance behind a load balancer, set the same keys on all instances.")
 	r.p("")
@@ -333,12 +334,15 @@ func render(gw, auth program, gwFlags, authFlags []cliFlag, envs []envVar) ([]by
 
 	r.p("### Errors that stop rdpgw at start")
 	r.p("")
-	r.l("The Required line of a key shows when rdpgw refuses to start without it. rdpgw also refuses to start for these combinations:")
+	r.l("The Required line of a key shows when rdpgw refuses to start without it. rdpgw also refuses to start in these cases:")
 	r.p("")
 	r.l("- `ntlm` and `kerberos` together in `Server.Authentication`. Message: `ntlm and kerberos authentication are not stackable`.")
 	r.l("- `openid` in `Server.Authentication` with `Caps.TokenAuth` set to `false`. Message: `openid is configured but tokenauth disabled`.")
 	r.l("- `header` as the only gateway method in `Server.Authentication` (no `ntlm`, `local` or `kerberos`) with `Caps.TokenAuth` set to `false`. Message: `header authentication is configured but tokenauth disabled; enable caps.tokenauth or add kerberos, local or ntlm for the gateway`.")
 	r.l("- `local` or `basic` in `Server.Authentication` with `Server.Tls` set to `disable`. Message: `basicauth=local and tls=disable are mutually exclusive`.")
+	r.l("- `Server.GatewayAddress` is not a valid address. Message: `Cannot parse server gateway address <value> due to <error>`.")
+	r.l("- `Server.GatewayAddressIPv4` or `Server.GatewayAddressIPv6` is not a valid address or has no host name. Message: `server.gatewayaddressipv4: invalid gateway address \"<value>\"` (or `gatewayaddressipv6`).")
+	r.l("- rdpgw cannot parse the YAML file. Message: `refusing to start: loading config from file: <error>`.")
 	r.p("")
 
 	for _, s := range gw.Sections {
@@ -359,7 +363,8 @@ func render(gw, auth program, gwFlags, authFlags []cliFlag, envs []envVar) ([]by
 	r.p("")
 	r.p("rdpgw-auth reads a YAML file. The default path is `rdpgw-auth.yaml` in the working directory. Use `--conf` to set a different path.")
 	r.p("If the file does not exist, rdpgw-auth logs `Config file rdpgw-auth.yaml not found, skipping config file` and continues without users.")
-	r.p("Write the section name `Users` exactly as shown.")
+	r.p("rdpgw-auth stops when it cannot parse the file. Message: `Error loading config from file: <error>`.")
+	r.p("Write the section name `Users` exactly as shown. With a different spelling, rdpgw-auth starts without users and does not log a message.")
 	r.p("")
 	for _, s := range auth.Sections {
 		r.doc(s.Doc, "")

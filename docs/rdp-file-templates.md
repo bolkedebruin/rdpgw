@@ -38,12 +38,16 @@ rdpgw reads the template file again for each download. After the first restart, 
 
 ### Rules for the template file
 
-- Each line has the format `name:type:value`. The type is `i` (integer) or `s` (string).
+- Each line has the format `name:type:value`. The type is `i` (integer), `s` (string) or `b` (binary).
 - rdpgw ignores empty lines and lines that start with `#`.
-- If a line has a different format, the download fails with `unable to load RDP template`.
+- If a line has a different format, or a value does not fit the type of the setting, the download fails with `unable to load RDP template`.
     The rdpgw log shows `Cannot load RDP template file` and the line number.
 - rdpgw knows a fixed list of settings. It ignores other settings in the template, for example `kdcproxyname`.
     For the list, see the `RdpSettings` type in [cmd/rdpgw/rdp/rdp.go](https://github.com/bolkedebruin/rdpgw/blob/master/cmd/rdpgw/rdp/rdp.go).
+- rdpgw writes a setting from the template only if its value is different from the default in `RdpSettings`.
+    rdpgw does not write the other settings, and the client uses its own default.
+    For example, rdpgw does not write `screen mode id:i:2`, because 2 is the default.
+- Without a template, the RDP file contains only the settings that rdpgw always sets.
 
 ### Settings that rdpgw always sets
 
@@ -82,7 +86,8 @@ You can let users change some settings with URL parameters, for example `https:/
 3. Add the settings to the download URL, for example `/connect?usemultimon=1&audiomode=2`.
 
 For integer settings, use a number. For on/off settings, use `0`, `1`, `true` or `false`.
-The URL cannot change the settings in [Settings that rdpgw always sets](#settings-that-rdpgw-always-sets).
+The URL cannot change `full address` and the gateway settings.
+The URL can change `username` and `domain` only if they are in the list and rdpgw does not set them. See [Settings that rdpgw always sets](#settings-that-rdpgw-always-sets).
 
 If a URL parameter is a known setting that is not in the list, rdpgw answers `400 Bad Request` with the text `rdp option "<name>" is not allowed to be overridden`.
 rdpgw ignores URL parameters that are not RDP settings, for example `host`.
@@ -106,6 +111,7 @@ When the client trusts the certificate, mstsc shows the publisher of a signed RD
 
 1. Get a certificate and its private key in PEM format.
 2. Set [`Client.SigningCert`](configuration.md#clientsigningcert) and [`Client.SigningKey`](configuration.md#clientsigningkey) to the paths of the files.
+    Set the two keys together. If you set only one, rdpgw does not sign the files and does not write a log message.
 3. Restart rdpgw. If rdpgw cannot read the files, it does not start and logs `Could not set up RDP signer`.
 
 ## Change the web page

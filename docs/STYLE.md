@@ -115,7 +115,7 @@ Write commands with `podman`, or write "docker or podman".
 
 ## Run the checks
 
-The workflow `.github/workflows/docs.yml` runs these checks on each pull request.
+The workflow `.github/workflows/docs.yml` runs these checks on each pull request that changes the documentation, `cmd/`, `tools/`, `examples/` or the configuration of the checks.
 You can run them on your computer with podman or docker.
 
 1. Lint the Markdown:
@@ -151,6 +151,7 @@ You can run them on your computer with podman or docker.
 
     ```sh
     curl -fsSLO https://raw.githubusercontent.com/danyuchn/asd-ste100-skill/c5026c9e262e62bf8c500a46a195a92b2469765f/scripts/ste-lint.py
+    echo "2a599c6b42e1d4daa85aaf189a4c51d375a6dc18b9c3d94558db80d9c11ee673  ste-lint.py" | shasum -a 256 -c -
     python3 -I ste-lint.py docs/*.md README.md SECURITY.md
     ```
 

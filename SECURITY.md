@@ -15,6 +15,7 @@ Older releases do not get fixes. Upgrade to the latest release before you report
 | 2.x and older | No |
 
 The [releases page](https://github.com/bolkedebruin/rdpgw/releases) shows the latest release.
+Tags that are not on the releases page, for example `v9.0.1`, are not releases.
 
 ## Report a vulnerability
 

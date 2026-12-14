@@ -29,11 +29,13 @@ To build the container image, use `dev/docker/Dockerfile`.
 
 ## Test
 
-Run all tests:
+Run all tests on Linux:
 
 ```sh
 make test
 ```
+
+On macOS, `make test` fails in `cmd/auth`. See [macOS](#macos).
 
 The CI workflow `.github/workflows/go.yml` also runs `go mod tidy -diff`.
 Run it before you push when you change dependencies.

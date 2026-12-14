@@ -26,7 +26,8 @@ Microsoft RD Gateway, with access policies.
 - **Privilege separation.** rdpgw does not need root. The helper program rdpgw-auth checks PAM and
   NTLM passwords, and rdpgw connects to it over a Unix socket.
 - **Destination control.** rdpgw sends users only to the RDP hosts in `Server.Hosts`, or with
-  `Server.HostSelection: any`, to the ports and the networks that you allow.
+  `Server.HostSelection: any`, to the ports that you allow. rdpgw refuses private addresses unless you
+  allow them.
 - **RDP file control.** rdpgw makes the RDP file from your template, can sign it, and can let users
   change the settings that you allow.
 - **Device redirection control.** Turn clipboard, drive, printer, port and plug-and-play redirection
@@ -49,15 +50,18 @@ If you know which authentication mode you want:
 
 1. Copy the example for your mode from [`examples/`](examples/README.md) to `/etc/rdpgw/rdpgw.yaml`.
 2. Change the host names, the file paths and the values that start with `REPLACE-ME`.
-3. In `rdpgw.yaml`, set `Server.Port: 9443`.
-4. Start the container. Change `v3.1.2` to the most recent
+3. If the example does not set `Server.Port`, set `Server.Port: 9443` in `rdpgw.yaml`. For header
+   authentication, publish the port that the example sets, not 9443.
+4. Start the container. Change `v3.1.3` to the most recent
     [release](https://github.com/bolkedebruin/rdpgw/releases):
 
     ```sh
     podman run -d --name rdpgw -p 443:9443 \
-      -v /etc/rdpgw:/etc/rdpgw:ro \
-      ghcr.io/bolkedebruin/rdpgw:v3.1.2 -c /etc/rdpgw/rdpgw.yaml
+      -v /etc/rdpgw:/etc/rdpgw:ro,Z \
+      ghcr.io/bolkedebruin/rdpgw:v3.1.3 -c /etc/rdpgw/rdpgw.yaml
     ```
+
+    The `Z` option lets the container read the files on a host with SELinux.
 
 The container runs as UID 1001. This user must be able to read the files in `/etc/rdpgw`.
 The NTLM and local modes also need rdpgw-auth. See the guide for your mode.

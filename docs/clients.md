@@ -3,7 +3,7 @@
 This page shows which RDP clients work with which rdpgw authentication mode and transport.
 Use it to select an authentication mode for your clients. To configure a mode, see [the documentation home](index.md#choose-an-authentication-mode).
 
-The page applies to rdpgw 3.1.2. Each cell gives its evidence:
+The page applies to rdpgw 3.1.3. Each cell gives its evidence:
 
 - **code**: the rdpgw code decides the result. We name the file.
 - **#N**: a user or the maintainer reported the result in GitHub issue N.
@@ -12,7 +12,7 @@ The page applies to rdpgw 3.1.2. Each cell gives its evidence:
 
 ## How rdpgw authenticates a client
 
-rdpgw authenticates the client on the gateway path `/remoteDesktopGateway/` in one of two ways.
+rdpgw authenticates the client on the gateway path `/remoteDesktopGateway/` in one of two ways: with the token in the RDP file (`openid`, `header`), or with HTTP authentication (`kerberos`, `ntlm`, `local`).
 
 | `Server.Authentication` | What the client must do | Offer in `WWW-Authenticate` |
 |---|---|---|
@@ -27,10 +27,11 @@ Source: `cmd/rdpgw/main.go` and `cmd/rdpgw/web/mux.go`.
 Combinations:
 
 - If you combine `openid` with `kerberos`, `ntlm` or `local`, each client needs the token from the RDP file and also the other authentication. `openid` requires `Caps.TokenAuth`, so a client without a token fails with `2 caps are required by the server, but the client does not support them`. In practice, do not combine these modes (`cmd/rdpgw/protocol/process.go`, `cmd/rdpgw/main.go`).
-- If you combine `header` with another mode, the same rules apply.
+- If you combine `header` with another mode and keep `Caps.TokenAuth` set to `true`, the same rules apply. With `Caps.TokenAuth` set to `false`, the client needs only the other mode, and the RDP file from `/connect` has no token.
+- Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
 - rdpgw does not start with `ntlm` and `kerberos` together.
 - With `openid`, [`Caps.TokenAuth`](configuration.md#capstokenauth) must be `true`. rdpgw does not start otherwise.
-- With `header`, keep `Caps.TokenAuth` set to `true` (the default). The token is then the authentication on the gateway path.
+- With `header`, keep `Caps.TokenAuth` set to `true` (the default). The token is then the authentication on the gateway path. rdpgw does not start with only `header` and `Caps.TokenAuth` set to `false`.
 - With only `kerberos`, `ntlm` or `local`, set `Caps.TokenAuth` to `false`. Otherwise the client fails with `2 caps are required by the server, but the client does not support them` ([#59](https://github.com/bolkedebruin/rdpgw/issues/59)).
 
 ## Compatibility matrix
@@ -59,6 +60,7 @@ rdpgw supports two transports on `/remoteDesktopGateway/` (`cmd/rdpgw/protocol/g
 
 - **WebSocket.** The client sends `RDG_OUT_DATA` with the WebSocket upgrade headers. All current clients in the matrix use it.
 - **Legacy HTTP.** The client sends two long requests, `RDG_OUT_DATA` and `RDG_IN_DATA`. rdpgw uses it when the request has no upgrade headers. Microsoft Remote Desktop for Mac 10.7.2 and 10.7.3 used only this transport ([#26](https://github.com/bolkedebruin/rdpgw/issues/26)).
+  In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 rdpgw does not support the UDP transport of RD Gateway ([#53](https://github.com/bolkedebruin/rdpgw/issues/53)) or RPC over HTTP.
 A reverse proxy that removes the upgrade headers moves all clients to the legacy transport. See [reverse proxy](reverse-proxy.md#http11-and-the-websocket-upgrade).

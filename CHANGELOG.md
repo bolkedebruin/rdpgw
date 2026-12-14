@@ -22,16 +22,18 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 - rdpgw does not start when `header` is the only gateway method in `Server.Authentication` and `Caps.TokenAuth` is false.
   See GHSA-2f6p-q4c6-g9r2. (#233)
 - `HostSelection: any` applies the destination policy to each address that rdpgw connects to, after name resolution.
-  The policy also refuses the shared address space `100.64.0.0/10` and NAT64 addresses of private IPv4 ranges.
+  The policy also refuses the shared address space `100.64.0.0/10`, and addresses in the NAT64 prefix `64:ff9b::/96` that contain a non-public IPv4 address.
   See GHSA-cffx-4qf7-56jj. (#233)
 
 ### Changed
 
 - rdpgw accepts the session cookie for 120 seconds, the same as its lifetime.
   The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes. (#233)
-- With `Server.TrustedProxies`, the client address is the last address in `X-Forwarded-For` that is not a trusted proxy. (#233)
+- rdpgw starts a new session when it cannot read the session cookie. (#233)
+- With `Server.TrustedProxies`, the client address is the last address in `X-Forwarded-For` that is not a trusted proxy.
+  rdpgw reads all `X-Forwarded-For` headers of a request. (#233)
 - Configuration names are not case sensitive.
-  rdpgw does not start when a value has the wrong type, or when one source sets a key two times. (#233)
+  rdpgw does not start when a value has the wrong type, or when one source sets a key under two spellings, for example `Tls` and `tls`. (#233)
 - rdpgw refuses two more key values from published examples. (#233)
 
 ## [3.1.2] - 2026-12-14

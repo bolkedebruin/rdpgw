@@ -11,7 +11,7 @@ FreeRDP, connect to rdpgw over HTTPS. rdpgw then connects them to the RDP hosts 
 
 | Tag | Content |
 |---|---|
-| `v3.1.2` (and other `v*` tags) | A release. Use a release tag in production. |
+| `v3.1.3` (and other `v*` tags) | A release. Use a release tag in production. |
 | `latest` | The most recent commit on the `master` branch. This is not a release. |
 
 The same images are on Docker Hub (`bolkedebruin/rdpgw`) and on the GitHub Container Registry
@@ -24,7 +24,7 @@ The same images are on Docker Hub (`bolkedebruin/rdpgw`) and on the GitHub Conta
 | User | UID 1001 (`rdpgw`), not root |
 | Working directory | `/opt/rdpgw` |
 | Programs | `/opt/rdpgw/rdpgw` and `/opt/rdpgw/rdpgw-auth` |
-| Default configuration file | `/opt/rdpgw/rdpgw.yaml` (rdpgw reads `rdpgw.yaml` in the working directory) |
+| Default configuration path | `/opt/rdpgw/rdpgw.yaml`. The image does not contain this file. Without `-c`, rdpgw uses the defaults and the environment variables. |
 | Web page templates | `/opt/rdpgw/templates` |
 | Entry point | `/run.sh` |
 
@@ -37,13 +37,15 @@ The entry point does these steps:
 2. If `RDPGW_SERVER__AUTHENTICATION` is `local`, it starts rdpgw-auth.
 3. It starts rdpgw with the arguments of the container command.
 
-rdpgw uses the certificate only if `Server.CertFile` and `Server.KeyFile` are set.
+rdpgw uses the certificate only if `Server.CertFile` and `Server.KeyFile` are set to its paths. With a
+configuration file and no `RDPGW_SERVER__CERT_FILE`, the entry point makes `/opt/rdpgw/server.pem`
+if it does not exist, and rdpgw does not use it.
 
 ## Ports
 
-rdpgw listens on `Server.Port`. The default is 443. The image runs as UID 1001. Some container
-engines, for example rootless podman, do not let UID 1001 open a port below 1024. Set `Server.Port`
-to a port above 1023, for example 9443, and publish it as 443 (`-p 443:9443`).
+rdpgw listens on `Server.Port`. The default is 443. The image runs as UID 1001. Podman, rootful and
+rootless, does not let UID 1001 open a port below 1024 in the container. Set `Server.Port` to a port
+above 1023, for example 9443, and publish it as 443 (`-p 443:9443`).
 
 If `Server.Tls` is `auto` (the default) and no certificate is set, rdpgw gets a certificate from
 Let's Encrypt. Let's Encrypt must then reach rdpgw on port 80 in the container. rdpgw always uses port
@@ -60,12 +62,13 @@ Let's Encrypt. Let's Encrypt must then reach rdpgw on port 80 in the container. 
     ```sh
     docker run -d --name rdpgw \
       -p 443:9443 \
-      -v /etc/rdpgw:/etc/rdpgw:ro \
-      bolkedebruin/rdpgw:v3.1.2 \
+      -v /etc/rdpgw:/etc/rdpgw:ro,Z \
+      bolkedebruin/rdpgw:v3.1.3 \
       -c /etc/rdpgw/rdpgw.yaml
     ```
 
     In this example, `rdpgw.yaml` sets `Server.Port: 9443`.
+    The `Z` option lets the container read the files on a host with SELinux.
 
 ## Configure with environment variables
 
@@ -82,7 +85,7 @@ This example starts rdpgw with OpenID Connect and no configuration file:
 ```sh
 docker run -d --name rdpgw \
   -p 443:9443 \
-  -v /etc/rdpgw:/etc/rdpgw:ro \
+  -v /etc/rdpgw:/etc/rdpgw:ro,Z \
   -e RDPGW_SERVER__PORT=9443 \
   -e RDPGW_SERVER__GATEWAY_ADDRESS=gateway.example.com \
   -e RDPGW_SERVER__CERT_FILE=/etc/rdpgw/gateway.crt \
@@ -94,7 +97,7 @@ docker run -d --name rdpgw \
   -e RDPGW_OPEN_ID__PROVIDER_URL=https://idp.example.com/realms/example \
   -e RDPGW_OPEN_ID__CLIENT_ID=rdpgw \
   -e RDPGW_OPEN_ID__CLIENT_SECRET=REPLACE-ME-client-secret-from-your-idp \
-  bolkedebruin/rdpgw:v3.1.2
+  bolkedebruin/rdpgw:v3.1.3
 ```
 
 Replace each `REPLACE-ME-openssl-rand-hex-16` with a different key from `openssl rand -hex 16`.

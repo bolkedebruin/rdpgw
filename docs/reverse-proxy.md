@@ -7,7 +7,7 @@ The RD Gateway protocol is not ordinary HTTP.
 It uses the request methods `RDG_OUT_DATA` and `RDG_IN_DATA`, it keeps connections open for the full RDP session, and NTLM depends on the TCP connection.
 Most proxy problems come from these three facts.
 
-This guide applies to rdpgw 3.1.2 and later.
+This guide applies to rdpgw 3.1.3 and later.
 
 ## Prerequisites
 
@@ -41,7 +41,7 @@ Server:
 
 - If `Server.CertFile` or `Server.KeyFile` is empty, rdpgw gets a certificate from Let's Encrypt (ACME). It then listens on port 80 for the ACME test and stores the certificates in `/tmp/rdpgw`. ACME does not work for a gateway address that is an IP address.
 - If rdpgw cannot load the certificate files, it writes `Cannot load certfile or keyfile (<error>) falling back to acme`. It does not use ACME after this error. All TLS connections then fail. See [troubleshooting](troubleshooting.md#cannot-load-certfile-or-keyfile-error-falling-back-to-acme).
-- The container image runs as UID 1001. In rootless podman, it cannot open port 80 or 443 in the container. Use `Server.Port: 9443` and map the port, for example `-p 443:9443`. ACME cannot work in this setup, because it needs port 80 in the container.
+- The container image runs as UID 1001. With podman, it cannot open port 80 or 443 in the container. Use `Server.Port: 9443` and map the port, for example `-p 443:9443`. ACME cannot work in this setup, because it needs port 80 in the container.
 
 ## What the proxy must send to rdpgw
 
@@ -87,7 +87,9 @@ See [troubleshooting](troubleshooting.md#cannot-upgrade-connection-to-websocket-
 
 We tested the examples in this guide with the WebSocket transport only.
 This guide does not verify the legacy transport through a proxy.
-If a client uses the legacy transport, both requests of one session must reach the same rdpgw instance from the same client IP address.
+If a client uses the legacy transport, both requests of one session must reach the same rdpgw instance.
+They must come from the same client IP address and the same user.
+In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 ### Timeouts and buffering
 
@@ -105,7 +107,7 @@ HAProxy closed it after `timeout client` and `timeout server` when `timeout tunn
 rdpgw compares client IP addresses in two places:
 
 - With `Caps.TokenAuth` and `Security.VerifyClientIp` (both on by default), the token in the RDP file contains the IP address that downloaded the file. The gateway tunnel must come from the same IP address. See [`Security.VerifyClientIp`](configuration.md#securityverifyclientip).
-- The legacy transport pairs its two requests only when they come from the same IP address.
+- The legacy transport pairs its two requests only when they come from the same IP address and the same user.
 
 Behind a proxy, the TCP peer of rdpgw is the proxy.
 rdpgw uses the `X-Forwarded-For` header only when the TCP peer is in [`Server.TrustedProxies`](configuration.md#servertrustedproxies).
@@ -241,6 +243,18 @@ server {
 ### nginx stream (TLS passthrough) for NTLM
 
 nginx does not decrypt the connection. rdpgw must have its own certificate (`Server.Tls: auto` with `Server.CertFile` and `Server.KeyFile`).
+In this example, rdpgw listens with TLS on `10.0.0.5`, port `9443`:
+
+```yaml
+Server:
+  Tls: auto
+  CertFile: /etc/rdpgw/tls/gw.example.com.crt
+  KeyFile: /etc/rdpgw/tls/gw.example.com.key
+  BindAddress: 10.0.0.5
+  Port: 9443
+  GatewayAddress: https://gw.example.com
+```
+
 The `stream` block is at the top level of `nginx.conf`, next to the `http` block.
 To share port 443 with web sites, the `map` sends other names to an nginx `http` server on a different port.
 
@@ -252,7 +266,7 @@ stream {
     }
 
     upstream rdpgw {
-        server 10.0.0.5:443;
+        server 10.0.0.5:9443;
     }
 
     upstream websites {
@@ -275,6 +289,7 @@ The [issue #118](https://github.com/bolkedebruin/rdpgw/issues/118) thread has a 
 ### HAProxy
 
 HAProxy works with all authentication modes, including NTLM.
+For `local`, rdpgw needs TLS (`Server.Tls: auto`, see [TLS on rdpgw](#tls-on-rdpgw)). Then use TLS re-encryption in the backend, for example `server gw1 10.0.0.5:9443 ssl verify required ca-file /etc/haproxy/ca.pem`.
 
 ```haproxy
 defaults
@@ -373,7 +388,7 @@ tls:
 
 2. Compare the first line of the response with the line for your authentication mode:
     - `openid` only, or `header` only: `HTTP/1.1 101 Switching Protocols`.
-    - `ntlm`, `kerberos` or `local`: `HTTP/1.1 401 Unauthorized`, with one `WWW-Authenticate` line for each offered method.
+    - `ntlm`, `kerberos` or `local`, alone or together with `openid` or `header`: `HTTP/1.1 401 Unauthorized`, with one `WWW-Authenticate` line for each offered method.
 
 3. Send a request without the upgrade headers. This uses the legacy transport and writes the client address to the rdpgw log.
 

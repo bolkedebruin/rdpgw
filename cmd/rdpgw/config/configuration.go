@@ -238,6 +238,9 @@ type ServerConfig struct {
 	// Clients of `local`, `ntlm` and `kerberos` do not get a PAA token from
 	// `/connect`, so the gateway refuses them in the handshake.
 	//
+	// Do not enable `openid` and `header` together: the gateway endpoint
+	// then refuses all clients.
+	//
 	// The default is `openid`. Thus, without this key, rdpgw needs
 	// OpenId.ProviderUrl and stops when it cannot reach the IdP.
 	Authentication []string `koanf:"authentication"`
@@ -259,10 +262,14 @@ type ServerConfig struct {
 	AllowedDestinationPorts []int `koanf:"alloweddestinationports"`
 	// AllowPrivateDestinations lets Server.HostSelection `any` connect to
 	// loopback, private (RFC 1918 and IPv6 ULA), link-local, unspecified
-	// and multicast addresses. When it is false, rdpgw refuses these
-	// addresses. For a host name, rdpgw refuses the name when one of its
-	// addresses is in these ranges. rdpgw ignores this key for the other
-	// values of Server.HostSelection.
+	// and multicast addresses, and to the shared address space
+	// `100.64.0.0/10`. When it is false, rdpgw refuses these addresses. It
+	// also refuses NAT64 addresses (`64:ff9b::/96`) that contain an IPv4
+	// address of these ranges. For a host name, rdpgw refuses the name
+	// when one of its addresses is in these ranges. rdpgw checks the host
+	// when it makes the RDP file, and it checks each address when it
+	// connects. rdpgw ignores this key for the other values of
+	// Server.HostSelection.
 	//
 	// Security: when it is true, each authenticated user can reach each
 	// host that rdpgw can reach on an allowed port. This includes hosts on

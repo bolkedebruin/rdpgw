@@ -23,7 +23,8 @@ See [the configuration reference](configuration.md).
 
 ## Endpoints
 
-rdpgw serves all endpoints on one HTTPS listener, at [`Server.BindAddress`](configuration.md#serverbindaddress) and [`Server.Port`](configuration.md#serverport).
+rdpgw serves all endpoints on one listener, at [`Server.BindAddress`](configuration.md#serverbindaddress) and [`Server.Port`](configuration.md#serverport).
+The listener uses HTTPS. With [`Server.Tls: disable`](configuration.md#servertls), it uses HTTP.
 HTTP/2 is off. The gateway transports use HTTP/1.1.
 
 | Path | Enabled with | Function |
@@ -99,11 +100,14 @@ It uses one of two transports:
 - **WebSocket.** The client sends `RDG_OUT_DATA` with an `Upgrade: websocket` header. One connection carries both directions.
 - **Legacy HTTP.** The client opens two long HTTP requests, `RDG_OUT_DATA` and `RDG_IN_DATA`, with the same `Rdg-Connection-Id` header.
   Both requests must reach the same rdpgw instance.
+  In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 Then the client and rdpgw exchange RD Gateway messages in this sequence:
 
 1. **Handshake.** The client and rdpgw agree on the authentication capabilities.
     rdpgw offers PAA token authentication if [`Caps.TokenAuth`](configuration.md#capstokenauth) is true.
+    It offers smart card authentication if [`Caps.SmartCardAuth`](configuration.md#capssmartcardauth) is true.
+    If rdpgw offers PAA token authentication and the client does not support it, rdpgw refuses the client.
 2. **Tunnel create.** The client sends the PAA token. rdpgw checks the signature, the expiry, the issuer and the audience.
 3. **Tunnel authorize.** rdpgw sends the device redirection flags and the idle timeout from the `Caps` settings.
 4. **Channel create.** The client sends the RDP host and port. rdpgw checks them:
@@ -118,20 +122,22 @@ rdpgw compares the host as `host:port`. Write each entry in `Server.Hosts` as `h
 ## Connection with the other modes
 
 In the other modes, the client authenticates on `/remoteDesktopGateway/` with an HTTP `Authorization` header.
-rdpgw answers a request without that header with HTTP 401 and a `WWW-Authenticate` header for each enabled mode.
+rdpgw answers a request without that header with HTTP 401 and a `WWW-Authenticate` header for each enabled mode of `kerberos`, `local` and `ntlm`.
 
 | Mode | Authentication on `/remoteDesktopGateway/` |
 |---|---|
 | `kerberos` | SPNEGO (`Negotiate`) with the keytab. The client can get its tickets through `/KdcProxy`. |
 | `local` | HTTP Basic. rdpgw sends the user name and the password to rdpgw-auth, and rdpgw-auth asks PAM. |
 | `ntlm` | NTLM or `Negotiate` with NTLM. rdpgw sends each NTLM message to rdpgw-auth. rdpgw-auth keeps the handshake state for each client connection. |
-| `header` | No HTTP authentication. The browser gets the RDP file from `/connect` after the reverse proxy authenticates the user. The PAA token then identifies the user. |
+| `header` | No HTTP authentication, if `header` is the only mode. The browser gets the RDP file from `/connect` after the reverse proxy authenticates the user. The PAA token then identifies the user. |
 
 For `kerberos`, `local` and `ntlm`, the client does not download an RDP file from rdpgw, so there is no PAA token.
 Set `Caps.TokenAuth` to false for these modes.
 Without the token, the channel check uses only `Server.HostSelection`. With `roundrobin` and `unsigned`, the host must be in `Server.Hosts`.
+With `any`, the host must pass the destination policy. With `signed`, rdpgw refuses all channels.
 
 You can enable more than one mode in [`Server.Authentication`](configuration.md#serverauthentication).
+Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
 The how-to page for each mode gives the full setup:
 [OpenID Connect](openid-authentication.md), [Kerberos](kerberos-authentication.md), [NTLM](ntlm-authentication.md),
 [PAM](pam-authentication.md) and [header](header-authentication.md).
@@ -153,12 +159,17 @@ The browser session holds the identity of the user between `/callback` and `/con
 
 With `file`, each instance has its own session files. Send the browser to the same instance for the whole sign-in.
 
+rdpgw accepts the session cookie for 120 seconds after it sets the cookie. The browser also deletes the cookie after 120 seconds.
+Thus, the user must download the RDP file in 2 minutes after the sign-in. After that time, rdpgw sends the browser to the IdP again.
+The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes. Thus, serve the web pages over HTTPS or from `localhost`.
+
 ## More than one instance
 
 You can run more than one rdpgw instance behind a load balancer. Make sure of these items:
 
 - All instances use the same keys. Otherwise an instance cannot check a token from another instance. See [the security model](security-model.md#keys).
 - The legacy HTTP transport needs both requests of one tunnel on the same instance. Use sticky sessions, or make sure that clients use WebSocket.
+  In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 - `ntlm` needs all messages of one handshake on the same rdpgw-auth instance and the same upstream connection.
   See [the reverse proxy guide](reverse-proxy.md).
 

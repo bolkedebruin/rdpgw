@@ -7,6 +7,7 @@ The client uses this token to connect through the gateway.
 Use this mode when your users already have accounts at an IdP, for example Keycloak, Microsoft Entra ID, Authentik or Google.
 Multi-factor authentication comes from the IdP. rdpgw does not do it.
 OpenID Connect is the default value of `Server.Authentication`.
+Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
 
 The client must read the gateway token from the RDP file.
 The Windows Remote Desktop client (mstsc) and the Windows App can do this.
@@ -133,7 +134,7 @@ OpenId:
   ClientSecret: <client-secret-value>
 ```
 
-Entra ID tokens can be too large for the session cookie.
+The Entra ID access token that rdpgw keeps in the session can be too large for the session cookie.
 `SessionStore: file` keeps the session on the gateway and puts only a reference in the cookie.
 With more than one rdpgw instance, the file store needs sticky sessions at the load balancer.
 See [`Server.SessionStore`](configuration.md#serversessionstore).
@@ -165,6 +166,7 @@ To limit sign-in to your organization, use an internal app (Google Workspace).
 
 2. Open `https://gateway.example.com/` in a web browser.
     The browser goes to the IdP. After the sign-in, the browser shows the rdpgw web page with the host list.
+    If the page shows no hosts, start rdpgw in the directory that contains the `templates` directory.
 3. Select a host. The browser downloads an RDP file.
 4. Open the RDP file within 5 minutes.
     The client connects to the RDP host. The rdpgw log shows these lines:

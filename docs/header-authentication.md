@@ -73,6 +73,7 @@ The gateway token protects this path.
     - [`Security.PAATokenSigningKey`](configuration.md#securitypaatokensigningkey)
 9. Keep [`Caps.TokenAuth`](configuration.md#capstokenauth) at its default value `true`.
     The gateway token is the only protection of `/remoteDesktopGateway/` in this mode.
+    Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
 10. Start rdpgw.
 
 ## Configure the proxy
@@ -165,7 +166,8 @@ server {
 
 `proxy_set_header X-Forwarded-User` replaces the header that the client sends.
 An empty value removes the header.
-The proxy must replace `X-Forwarded-For`, not add to it. See [`Server.TrustedProxies`](configuration.md#servertrustedproxies).
+From 3.1.3, rdpgw takes the last address that is not a trusted proxy. Thus a proxy that adds to `X-Forwarded-For` also works.
+Versions before 3.1.3 need a proxy that replaces the header. See [`Server.TrustedProxies`](configuration.md#servertrustedproxies).
 
 ## Verify
 
@@ -185,6 +187,7 @@ The proxy must replace `X-Forwarded-For`, not add to it. See [`Server.TrustedPro
     If rdpgw sends an RDP file, clients can go around the proxy. Change the network or `Header.TrustedProxies`.
 3. Open `https://gateway.example.com/` in a web browser.
     The proxy asks you to sign in. After the sign-in, the browser shows the rdpgw web page with the host list.
+    If the page shows no hosts, start rdpgw in the directory that contains the `templates` directory.
 4. Select a host and open the RDP file within 5 minutes.
     The rdpgw log shows these lines:
 

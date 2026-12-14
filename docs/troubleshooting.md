@@ -48,7 +48,7 @@ Fix:
 2. If you use OpenID Connect, read `<error>`.
 3. Make sure that rdpgw can resolve and connect to the host in [`OpenId.ProviderUrl`](configuration.md#openidproviderurl). In a container, `localhost` is the container, not the host computer.
 4. Make sure that `OpenId.ProviderUrl` is the issuer URL. It must be the same as the `issuer` value in `<ProviderUrl>/.well-known/openid-configuration`, with the same trailing slash.
-5. Write the section name as `OpenId`, not `OpenID` or `openid`. For environment variables, write `RDPGW_OPEN_ID__PROVIDER_URL`.
+5. For environment variables, write `RDPGW_OPEN_ID__PROVIDER_URL`.
 
 Verify: rdpgw writes `enabling openid extended authentication` and does not stop.
 
@@ -65,14 +65,14 @@ Verify: rdpgw starts. See [Secrets](configuration.md#secrets).
 
 ### `kerberos is configured but no keytab was specified`
 
-Cause: `Server.Authentication` contains `kerberos`, but rdpgw did not read [`Kerberos.Keytab`](configuration.md#kerberoskeytab).
-rdpgw ignores a section name with a different spelling. For example, it ignores `kerberos:` in lower case.
+Cause: `Server.Authentication` contains `kerberos`, but [`Kerberos.Keytab`](configuration.md#kerberoskeytab) is empty.
+rdpgw does not read the configuration file if it writes `Config file <file> not found, using defaults and environment`.
 Issues: [#73](https://github.com/bolkedebruin/rdpgw/issues/73), [#120](https://github.com/bolkedebruin/rdpgw/issues/120).
 
 Fix:
 
-1. Write the section name as `Kerberos`, with an upper-case `K`.
-2. Set `Keytab` in that section to the path of the keytab file.
+1. Set `Keytab` in the `Kerberos` section to the path of the keytab file.
+2. Make sure that rdpgw reads the configuration file. Give the path with `-c <file>` (`--conf`).
 3. For environment variables, set `RDPGW_KERBEROS__KEYTAB`.
 
 Verify: rdpgw writes `enabling kerberos authentication` and does not stop.
@@ -146,7 +146,7 @@ Verify: rdpgw does not stop.
 
 ### `ListenAndServe: listen tcp :443: bind: permission denied`
 
-Cause: rdpgw cannot open port 443. The container image runs as UID 1001. In some container setups, for example rootless podman, a process that is not root cannot open a port below 1024 in the container.
+Cause: rdpgw cannot open port 443. The container image runs as UID 1001. With podman, a process that is not root cannot open a port below 1024 in the container.
 
 Fix:
 
@@ -164,7 +164,6 @@ Fix:
 
 1. If the address is in use, stop the other program, or set a different [`Server.Port`](configuration.md#serverport).
 2. If the error is `permission denied`, use a port above 1023, or give the process the permission to use a low port.
-3. If `<error>` names a file, make sure that `Server.CertFile` and `Server.KeyFile` exist.
 
 Verify: rdpgw does not stop after `Starting remote desktop gateway server`.
 
@@ -172,7 +171,7 @@ Verify: rdpgw does not stop after `Starting remote desktop gateway server`.
 
 ### ``No valid `server.sessionkey` specified (empty or not 32 characters). Setting to random``
 
-rdpgw writes the same line for `server.sessionencryptionkey`, `security.paatokensigningkey`, `security.paatokenencryptionkey` and `security.usertokenencryptionkey`.
+rdpgw writes the same line for `server.sessionencryptionkey`, `security.paatokensigningkey` and `security.paatokenencryptionkey`. It writes the line for `security.usertokenencryptionkey` only when `Security.EnableUserToken` is `true`.
 
 Cause: the key is empty, or it does not have exactly 32 characters. rdpgw then uses a new random key at each start.
 RDP files and browser sessions from before a restart then fail. With more than one instance, each instance has a different key.
@@ -411,9 +410,11 @@ Fix:
 
 Verify: rdpgw-auth writes `[<session>] User: <name> authenticated using NTLM` for the Windows App.
 
-### `Cannot reach authentication provider: <error>`
+### `Error talking to authentication provider: <error>`
 
-rdpgw writes this line, or `Error talking to authentication provider: <error>`, for `local` and `ntlm`. The client gets `500`.
+rdpgw writes this line for `local` and `ntlm` when it cannot use the socket of rdpgw-auth. The client gets `500`.
+gRPC writes `<error>`. If rdpgw-auth does not run, `<error>` starts with `rpc error: code = Unavailable`.
+In rare cases rdpgw writes `Cannot reach authentication provider: <error>` instead.
 
 Cause: rdpgw cannot use the socket of rdpgw-auth. Possible causes:
 
@@ -515,7 +516,7 @@ Fix:
 2. Send `/connect` and `/remoteDesktopGateway/` through the same path.
 3. If the client address changes for a reason that you cannot control, set `Security.VerifyClientIp` to `false`. The token is then not bound to an address.
 
-Verify: the rdpgw log shows `Channel create` after `Tunnel auth`.
+Verify: the rdpgw log shows `Establishing connection to RDP server: <host>` after `Channel create`.
 
 ### `The rdp file was downloaded over one ip family and the gateway was reached over the other.`
 
@@ -546,11 +547,12 @@ Verify: the rdpgw log shows `Establishing connection to RDP server: <host>`.
 
 ### `Not allowed to connect to <host> by policy handler`
 
-Cause: the host that the client asked for does not agree with [`Server.HostSelection`](configuration.md#serverhostselection).
+Cause: the host that the client asked for does not agree with [`Server.HostSelection`](configuration.md#serverhostselection), or with the token in the RDP file.
 
 - `roundrobin` and `unsigned`: `<host>` is not in `Server.Hosts`. The text must be the same, with the port. mstsc sends the port also for 3389.
 - `any`: `<host>` is a private address, a loopback address, or a port that is not permitted. See [`destination not allowed`](#destination-not-allowed-reason).
-- `signed`: rdpgw 3.1.2 refuses every tunnel in this mode at the gateway (`cmd/rdpgw/security/basic.go`). Use a different mode.
+- `signed`: rdpgw 3.1.3 refuses every tunnel in this mode at the gateway. Use a different mode.
+- With `Caps.TokenAuth`, read the line before this line. If it is [`Client specified host <a> does not match token host <b>`](#client-specified-host-a-does-not-match-token-host-b) or [`Current client ip address <a> does not match token client ip <b>`](#current-client-ip-address-a-does-not-match-token-client-ip-b), follow that entry.
 
 Fix:
 
@@ -574,6 +576,7 @@ Verify: the rdpgw log shows `Connection established`.
 ### `rejecting reuse of Rdg-Connection-Id "<id>" from a different identity`
 
 Cause: the client uses the legacy transport. Its second request came from a different user or a different client IP address than its first request. The client gets `401` with `Tunnel is owned by a different session`.
+In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 Fix:
 

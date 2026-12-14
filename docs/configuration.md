@@ -21,7 +21,7 @@ rdpgw reads its configuration from three sources. A later source replaces a valu
 A value from the environment overrides the same key in the YAML file.
 rdpgw does not report a key name that it does not know. Check each key name against this page.
 At start, rdpgw logs a message for each key that it replaces with a computed value.
-rdpgw does not start when a value has the wrong type, or when one source sets a key two times. It also stops with a message for each error in the list below.
+rdpgw does not start when a value has the wrong type, or when one source sets a key under two spellings, for example `Tls` and `tls`. It also stops with a message for each error in the list below.
 
 ### Spelling of keys in the YAML file
 
@@ -53,6 +53,7 @@ If a value has a different length or is empty, rdpgw generates a random value at
 No valid `server.sessionkey` specified (empty or not 32 characters). Setting to random
 ```
 
+rdpgw makes a random [`Security.UserTokenEncryptionKey`](#securityusertokenencryptionkey) only when [`Security.EnableUserToken`](#securityenableusertoken) is true. [`Security.PAATokenEncryptionKey`](#securitypaatokenencryptionkey) has no effect in this version.
 A random key is safe, but it changes at each restart. Sessions and tokens from before the restart then become invalid.
 If you run more than one rdpgw instance behind a load balancer, set the same keys on all instances.
 
@@ -70,12 +71,15 @@ rdpgw refuses to start when a key or token key has one of these example values:
 
 ### Errors that stop rdpgw at start
 
-The Required line of a key shows when rdpgw refuses to start without it. rdpgw also refuses to start for these combinations:
+The Required line of a key shows when rdpgw refuses to start without it. rdpgw also refuses to start in these cases:
 
 - `ntlm` and `kerberos` together in [`Server.Authentication`](#serverauthentication). Message: `ntlm and kerberos authentication are not stackable`.
 - `openid` in [`Server.Authentication`](#serverauthentication) with [`Caps.TokenAuth`](#capstokenauth) set to `false`. Message: `openid is configured but tokenauth disabled`.
 - `header` as the only gateway method in [`Server.Authentication`](#serverauthentication) (no `ntlm`, `local` or `kerberos`) with [`Caps.TokenAuth`](#capstokenauth) set to `false`. Message: `header authentication is configured but tokenauth disabled; enable caps.tokenauth or add kerberos, local or ntlm for the gateway`.
 - `local` or `basic` in [`Server.Authentication`](#serverauthentication) with [`Server.Tls`](#servertls) set to `disable`. Message: `basicauth=local and tls=disable are mutually exclusive`.
+- [`Server.GatewayAddress`](#servergatewayaddress) is not a valid address. Message: `Cannot parse server gateway address <value> due to <error>`.
+- [`Server.GatewayAddressIPv4`](#servergatewayaddressipv4) or [`Server.GatewayAddressIPv6`](#servergatewayaddressipv6) is not a valid address or has no host name. Message: `server.gatewayaddressipv4: invalid gateway address "<value>"` (or `gatewayaddressipv6`).
+- rdpgw cannot parse the YAML file. Message: `refusing to start: loading config from file: <error>`.
 
 ## Server
 
@@ -286,6 +290,8 @@ You can set more than one mode. You cannot set `ntlm` and `kerberos` together: r
 
 rdpgw accepts `openid` together with `local`, `ntlm` or `kerberos` at start, but this combination does not work. `openid` requires [`Caps.TokenAuth`](#capstokenauth), and [`Caps.TokenAuth`](#capstokenauth) applies to every gateway client. Clients of `local`, `ntlm` and `kerberos` do not get a PAA token from `/connect`, so the gateway refuses them in the handshake.
 
+Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
+
 The default is `openid`. Thus, without this key, rdpgw needs [`OpenId.ProviderUrl`](#openidproviderurl) and stops when it cannot reach the IdP.
 
 ### `Server.AuthSocket`
@@ -320,7 +326,7 @@ rdpgw checks the port when it makes the RDP file, and again when the client open
 - Default: `false`
 - Environment variable: `RDPGW_SERVER__ALLOW_PRIVATE_DESTINATIONS`
 
-`Server.AllowPrivateDestinations` lets [`Server.HostSelection`](#serverhostselection) `any` connect to loopback, private (RFC 1918 and IPv6 ULA), link-local, unspecified and multicast addresses. When it is false, rdpgw refuses these addresses. For a host name, rdpgw refuses the name when one of its addresses is in these ranges. rdpgw ignores this key for the other values of [`Server.HostSelection`](#serverhostselection).
+`Server.AllowPrivateDestinations` lets [`Server.HostSelection`](#serverhostselection) `any` connect to loopback, private (RFC 1918 and IPv6 ULA), link-local, unspecified and multicast addresses, and to the shared address space `100.64.0.0/10`. When it is false, rdpgw refuses these addresses. It also refuses NAT64 addresses (`64:ff9b::/96`) that contain an IPv4 address of these ranges. For a host name, rdpgw refuses the name when one of its addresses is in these ranges. rdpgw checks the host when it makes the RDP file, and it checks each address when it connects. rdpgw ignores this key for the other values of [`Server.HostSelection`](#serverhostselection).
 
 **Security:** when it is true, each authenticated user can reach each host that rdpgw can reach on an allowed port. This includes hosts on your internal network. Set it to true only when all users can have this access.
 
@@ -741,7 +747,8 @@ rdpgw refuses a download with a query parameter that is an RDP setting but not i
 
 rdpgw-auth reads a YAML file. The default path is `rdpgw-auth.yaml` in the working directory. Use `--conf` to set a different path.
 If the file does not exist, rdpgw-auth logs `Config file rdpgw-auth.yaml not found, skipping config file` and continues without users.
-Write the section name `Users` exactly as shown.
+rdpgw-auth stops when it cannot parse the file. Message: `Error loading config from file: <error>`.
+Write the section name `Users` exactly as shown. With a different spelling, rdpgw-auth starts without users and does not log a message.
 
 `Users` is the list of users for NTLM authentication. rdpgw-auth does not use this list for PAM (local) authentication.
 

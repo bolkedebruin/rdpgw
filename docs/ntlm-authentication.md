@@ -27,8 +27,9 @@ or [OpenID Connect](openid-authentication.md).
 
 - rdpgw-auth keeps the passwords in plain text. The NTLMv2 protocol needs the password on the server side.
 - rdpgw-auth has its own user list. It does not use Active Directory or PAM.
-- NTLM needs one connection from the proxy to rdpgw for each client connection.
-    If a proxy shares its connections to rdpgw between clients, NTLM sign-in fails. An example is nginx with `keepalive` in the `upstream` block.
+- NTLM needs the NTLM requests of a client on one connection from the proxy to rdpgw.
+    NTLM does not work behind nginx (`http` mode), Caddy or Traefik.
+    It works with HAProxy `mode http` and with TCP or TLS passthrough.
     See [reverse proxy](reverse-proxy.md) before you put a proxy in front of rdpgw.
 
 ## Prerequisites
@@ -43,7 +44,8 @@ or [OpenID Connect](openid-authentication.md).
 2. rdpgw answers with `401 Unauthorized`. The answer offers `WWW-Authenticate: NTLM` and `WWW-Authenticate: Negotiate`.
     To the Windows App (WebSocket subprotocol `binary`), rdpgw offers only `NTLM`.
 3. The client sends an NTLM NEGOTIATE message.
-    rdpgw sends it to rdpgw-auth with the client address and port as the session key.
+    rdpgw sends it to rdpgw-auth. The session key is the address and port of the TCP connection to rdpgw.
+    Behind a proxy, this is the address and port of the proxy connection.
 4. rdpgw-auth makes a CHALLENGE message. rdpgw sends it to the client in a `401` answer.
 5. The client sends an NTLM AUTHENTICATE message on the same connection.
     rdpgw-auth verifies the NTLMv2 response with the password of the user in its user file.
@@ -62,6 +64,8 @@ or [OpenID Connect](openid-authentication.md).
     ```
 
     User names are case-sensitive. rdpgw-auth ignores the domain that the user types.
+    Write the key as `Users`, with a capital U. rdpgw-auth ignores the key `users`.
+    A user with an empty password cannot sign in.
 2. Let only the user that runs rdpgw-auth read the file:
 
     ```bash
@@ -215,13 +219,13 @@ The text `negotioate` is the exact text in the log.
 
 ### `the remote server does not support the required NTLM features`
 
-The Windows App shows this message. Upgrade rdpgw-auth.
+The Windows App shows this message. Upgrade rdpgw and rdpgw-auth to 3.1.0 or later.
 Earlier versions offered connectionless (datagram) NTLM, and rejected the empty LM response of the Windows App.
 
 ### Sign-in fails after Windows updates
 
 Clients that negotiate signing reject a handshake without server names since the November 2026 Windows updates.
-Upgrade rdpgw-auth. Earlier versions sent empty server names.
+Upgrade rdpgw and rdpgw-auth to 3.1.0 or later. Earlier versions sent empty server names.
 
 ## Security notes
 

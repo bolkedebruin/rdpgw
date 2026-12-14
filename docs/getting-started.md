@@ -98,8 +98,8 @@ The keys in this file:
 - `Server.Port`: rdpgw listens on port 9443 in the container. Step 6 connects port 443 of the
   Linux host to this port.
 - `Server.CertFile` and `Server.KeyFile`: the certificate and the key in the container.
-- `Server.Hosts`: the RDP hosts that users can connect to. rdpgw compares the host name and the port
-  that the client sends with this list.
+- `Server.Hosts`: the RDP hosts that users can connect to. The host name and the port that the client
+  sends must be the same as one entry in this list. The comparison is case sensitive.
 - `Caps.TokenAuth`: NTLM clients do not send a gateway token, so this must be `false`.
 
 For all keys, see the [configuration reference](configuration.md).
@@ -151,18 +151,19 @@ Other users must not be able to read them.
 
 ## Step 6: Start the container
 
-The image starts only rdpgw. This command starts rdpgw-auth first, and then rdpgw.
+The entry point of the image starts rdpgw-auth only for `local` authentication. This command starts
+rdpgw-auth first, and then rdpgw.
 
 1. Find the most recent release tag on the
-   [releases page](https://github.com/bolkedebruin/rdpgw/releases), for example `v3.1.2`.
-2. Start the container. Change `v3.1.2` to the release tag:
+   [releases page](https://github.com/bolkedebruin/rdpgw/releases), for example `v3.1.3`.
+2. Start the container. Change `v3.1.3` to the release tag:
 
    ```sh
    podman run -d --name rdpgw \
      -p 443:9443 \
      -v "$PWD":/etc/rdpgw:ro,Z \
      --entrypoint /bin/sh \
-     ghcr.io/bolkedebruin/rdpgw:v3.1.2 \
+     ghcr.io/bolkedebruin/rdpgw:v3.1.3 \
      -c '/opt/rdpgw/rdpgw-auth -c /etc/rdpgw/rdpgw-auth.yaml & exec /opt/rdpgw/rdpgw -c /etc/rdpgw/rdpgw.yaml'
    ```
 
@@ -173,6 +174,9 @@ The same image is also on Docker Hub as `bolkedebruin/rdpgw`.
 >
 > - Start the container as root.
 > - Let users open port 443 with `sudo sysctl net.ipv4.ip_unprivileged_port_start=443`.
+>
+> The failed command leaves a stopped container with the name `rdpgw`. Remove it with
+> `podman rm rdpgw` before you do step 6 again.
 
 ## Step 7: Verify that rdpgw started
 
@@ -189,7 +193,7 @@ The same image is also on Docker Hub as `bolkedebruin/rdpgw`.
    Starting auth server on /tmp/rdpgw-auth.sock
    ```
 
-   Lines that start with `No valid` are normal. rdpgw makes random keys at start. One gateway with
+   Lines that contain `No valid` are normal. rdpgw makes random keys at start. One gateway with
    NTLM authentication does not need fixed keys.
 
 3. Send a request to the gateway:
@@ -291,5 +295,7 @@ You now have a working gateway.
 2. Remove the directory:
 
    ```sh
-   rm -r ~/rdpgw
+   rm -rf ~/rdpgw
    ```
+
+   UID 1001 owns two files in the directory. Without `-f`, `rm` asks about each of these files.

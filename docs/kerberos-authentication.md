@@ -97,7 +97,9 @@ List each realm that clients need tickets for, for example trusted domains.
     example.com = EXAMPLE.COM
 ```
 
-With `dns_lookup_kdc = true`, rdpgw can find the KDCs of a listed realm in DNS.
+With `dns_lookup_kdc = true`, rdpgw finds the KDCs in DNS for a served realm that has no `kdc` entry.
+An example is the `default_realm` without an entry in `[realms]`.
+When a realm has a `kdc` entry, rdpgw does not use DNS for that realm.
 It does not use DNS to add realms.
 
 ## Configure rdpgw
@@ -123,6 +125,7 @@ It does not use DNS to add realms.
 
 2. Set [`Kerberos.Keytab`](configuration.md#kerberoskeytab) to the path of the keytab. rdpgw does not start without it.
 3. Set [`Kerberos.Krb5Conf`](configuration.md#kerberoskrb5conf) to the path of `krb5.conf`. The default path is `/etc/krb5.conf`.
+    rdpgw does not start when it cannot read this file.
 4. Set [`Caps.TokenAuth`](configuration.md#capstokenauth) to `false`. Its default value is `true`.
 5. Put the RDP hosts in [`Server.Hosts`](configuration.md#serverhosts).
     Use the host name and the port, for example `rdp-host.example.com:3389`.
