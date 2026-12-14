@@ -73,7 +73,7 @@ The gateway token protects this path.
     - [`Security.PAATokenSigningKey`](configuration.md#securitypaatokensigningkey)
 9. Keep [`Caps.TokenAuth`](configuration.md#capstokenauth) at its default value `true`.
     The gateway token is the only protection of `/remoteDesktopGateway/` in this mode.
-    Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
+    rdpgw does not start with `openid` and `header` together.
 10. Start rdpgw.
 
 ## Configure the proxy

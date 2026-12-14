@@ -23,6 +23,7 @@ var checkedMessages = []struct{ file, text string }{
 	{rdpgwConfigFile, "No valid `server.sessionkey` specified (empty or not 32 characters). Setting to random"},
 	{rdpgwConfigFile, "ntlm and kerberos authentication are not stackable"},
 	{rdpgwConfigFile, "openid is configured but tokenauth disabled"},
+	{rdpgwConfigFile, "openid and header authentication cannot be enabled together"},
 	{rdpgwConfigFile, "basicauth=local and tls=disable are mutually exclusive"},
 	{rdpgwConfigFile, `"server.authentication"`},
 	{authConfigFile, "Config file %s not found, skipping config file"},

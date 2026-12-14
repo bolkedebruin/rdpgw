@@ -15,6 +15,20 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
   The configuration reference (`docs/configuration.md`) is generated from the code.
 - The NTLM documentation says that Microsoft deprecated NTLM. rdpgw keeps NTLM for clients that cannot use Kerberos.
 
+## [3.1.4] - 2026-12-14
+
+### Security
+
+- With `Server.SessionStore: file`, a request without a session does not make a session file.
+  rdpgw keeps the files in `rdpgw-sessions` in the temporary directory and removes files older than the session lifetime.
+  See GHSA-c6wr-8gpj-866f. (#235)
+
+### Fixed
+
+- An environment variable for a text option can contain spaces again, for example `RDPGW_CLIENT__USERNAME_TEMPLATE="{{ username }}"`.
+  Only list options split a value at spaces. (#234)
+- rdpgw does not start with `openid` and `header` together. Before, the gateway endpoint refused all clients with this combination. (#234)
+
 ## [3.1.3] - 2026-12-14
 
 ### Security
@@ -118,7 +132,8 @@ This is a security-hardening release. A 2.x configuration can need changes befor
 - Malformed packets, concurrent connection tracking and short `Authorization` headers no longer crash the gateway. (#186)
 - The gateway access token is smaller, does not contain the IdP access token, and has its own audience. (#187)
 
-[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.1.3...HEAD
+[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.1.4...HEAD
+[3.1.4]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.4
 [3.1.3]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.3
 [3.1.2]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.2
 [3.1.1]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.1

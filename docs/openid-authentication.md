@@ -7,7 +7,7 @@ The client uses this token to connect through the gateway.
 Use this mode when your users already have accounts at an IdP, for example Keycloak, Microsoft Entra ID, Authentik or Google.
 Multi-factor authentication comes from the IdP. rdpgw does not do it.
 OpenID Connect is the default value of `Server.Authentication`.
-Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
+rdpgw does not start with `openid` and `header` together.
 
 The client must read the gateway token from the RDP file.
 The Windows Remote Desktop client (mstsc) and the Windows App can do this.

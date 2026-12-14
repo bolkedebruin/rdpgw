@@ -100,7 +100,7 @@ It uses one of two transports:
 - **WebSocket.** The client sends `RDG_OUT_DATA` with an `Upgrade: websocket` header. One connection carries both directions.
 - **Legacy HTTP.** The client opens two long HTTP requests, `RDG_OUT_DATA` and `RDG_IN_DATA`, with the same `Rdg-Connection-Id` header.
   Both requests must reach the same rdpgw instance.
-  In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 Then the client and rdpgw exchange RD Gateway messages in this sequence:
 
@@ -137,7 +137,7 @@ Without the token, the channel check uses only `Server.HostSelection`. With `rou
 With `any`, the host must pass the destination policy. With `signed`, rdpgw refuses all channels.
 
 You can enable more than one mode in [`Server.Authentication`](configuration.md#serverauthentication).
-Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
+rdpgw does not start with `openid` and `header` together.
 The how-to page for each mode gives the full setup:
 [OpenID Connect](openid-authentication.md), [Kerberos](kerberos-authentication.md), [NTLM](ntlm-authentication.md),
 [PAM](pam-authentication.md) and [header](header-authentication.md).
@@ -154,7 +154,8 @@ The browser session holds the identity of the user between `/callback` and `/con
 
 - `cookie` (default): the browser keeps all session data in an encrypted cookie.
   Some IdPs send large tokens, and the cookie can then become too large. Use `file` in that case.
-- `file`: the cookie holds only a session ID. rdpgw writes the data to a file in the temporary directory of the system.
+- `file`: the cookie holds only a session ID. rdpgw writes the data to a file in the directory `rdpgw-sessions` in the temporary directory of the system.
+  rdpgw removes the files that are older than the session lifetime.
   [`Server.MaxSessionLength`](configuration.md#servermaxsessionlength) sets the maximum size of the data. The default is 8192 bytes.
 
 With `file`, each instance has its own session files. Send the browser to the same instance for the whole sign-in.
@@ -169,7 +170,7 @@ You can run more than one rdpgw instance behind a load balancer. Make sure of th
 
 - All instances use the same keys. Otherwise an instance cannot check a token from another instance. See [the security model](security-model.md#keys).
 - The legacy HTTP transport needs both requests of one tunnel on the same instance. Use sticky sessions, or make sure that clients use WebSocket.
-  In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+  In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 - `ntlm` needs all messages of one handshake on the same rdpgw-auth instance and the same upstream connection.
   See [the reverse proxy guide](reverse-proxy.md).
 

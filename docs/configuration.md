@@ -40,7 +40,7 @@ For example, `RDPGW_SERVER__HOST_SELECTION` sets [`Server.HostSelection`](#serve
 
 - Set each key with one variable only. For example, do not set `RDPGW_SERVER__HOST_SELECTION` and `RDPGW_SERVER__HOSTSELECTION` together: rdpgw does not start.
 - For a list, separate the items with spaces: `RDPGW_SERVER__AUTHENTICATION="local ntlm"`. rdpgw does not split a value at commas.
-  A value with a space always becomes a list. Thus a string value cannot contain a space: rdpgw does not start.
+  Only list options split a value at spaces. A text option keeps the value with its spaces, for example `RDPGW_CLIENT__USERNAME_TEMPLATE="{{ username }}"`.
 
 rdpgw-auth does not read environment variables for its configuration.
 
@@ -75,6 +75,7 @@ The Required line of a key shows when rdpgw refuses to start without it. rdpgw a
 
 - `ntlm` and `kerberos` together in [`Server.Authentication`](#serverauthentication). Message: `ntlm and kerberos authentication are not stackable`.
 - `openid` in [`Server.Authentication`](#serverauthentication) with [`Caps.TokenAuth`](#capstokenauth) set to `false`. Message: `openid is configured but tokenauth disabled`.
+- `openid` and `header` together in [`Server.Authentication`](#serverauthentication). Message: `openid and header authentication cannot be enabled together`.
 - `header` as the only gateway method in [`Server.Authentication`](#serverauthentication) (no `ntlm`, `local` or `kerberos`) with [`Caps.TokenAuth`](#capstokenauth) set to `false`. Message: `header authentication is configured but tokenauth disabled; enable caps.tokenauth or add kerberos, local or ntlm for the gateway`.
 - `local` or `basic` in [`Server.Authentication`](#serverauthentication) with [`Server.Tls`](#servertls) set to `disable`. Message: `basicauth=local and tls=disable are mutually exclusive`.
 - [`Server.GatewayAddress`](#servergatewayaddress) is not a valid address. Message: `Cannot parse server gateway address <value> due to <error>`.
@@ -229,7 +230,7 @@ With [`Caps.TokenAuth`](#capstokenauth) set to false, the client selects the hos
 `Server.SessionStore` sets where rdpgw keeps the session data of browsers:
 
 - `cookie`: in an encrypted cookie in the browser.
-- `file`: in files in the temporary directory of the operating system. Each rdpgw instance then has its own sessions.
+- `file`: in files in the directory `rdpgw-sessions` in the temporary directory of the operating system. rdpgw removes expired files. Each rdpgw instance then has its own sessions.
 
 rdpgw uses `cookie` for all other values. The session cookie expires 120 seconds after rdpgw last writes it.
 
@@ -288,9 +289,9 @@ rdpgw refuses to start with `disable` when [`Server.Authentication`](#serverauth
 
 You can set more than one mode. You cannot set `ntlm` and `kerberos` together: rdpgw refuses to start.
 
-rdpgw accepts `openid` together with `local`, `ntlm` or `kerberos` at start, but this combination does not work. `openid` requires [`Caps.TokenAuth`](#capstokenauth), and [`Caps.TokenAuth`](#capstokenauth) applies to every gateway client. Clients of `local`, `ntlm` and `kerberos` do not get a PAA token from `/connect`, so the gateway refuses them in the handshake.
+With `openid` together with `local`, `ntlm` or `kerberos`, the gateway asks for both: the HTTP sign-in and the PAA token. `openid` requires [`Caps.TokenAuth`](#capstokenauth), and [`Caps.TokenAuth`](#capstokenauth) applies to every gateway client. Thus each client must use an RDP file from `/connect`; a client without such a file cannot connect.
 
-Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
+rdpgw does not start with `openid` and `header` together.
 
 The default is `openid`. Thus, without this key, rdpgw needs [`OpenId.ProviderUrl`](#openidproviderurl) and stops when it cannot reach the IdP.
 

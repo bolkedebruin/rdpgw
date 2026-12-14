@@ -50,7 +50,7 @@ You set the mode in [`Server.Authentication`](configuration.md#serverauthenticat
 
 When `openid` or `header` is the only mode, the gateway endpoint does not ask for HTTP authentication.
 The PAA token is then the only proof of identity on that endpoint.
-Do not enable `openid` and `header` together: the gateway endpoint then refuses all clients.
+rdpgw does not start with `openid` and `header` together.
 When you enable `openid` together with `kerberos`, `local` or `ntlm`, the gateway endpoint asks for both: HTTP authentication and the PAA token.
 The client must use an RDP file from `/connect`, because only that file holds the PAA token.
 A client without such a file cannot connect, also with a valid HTTP login.
@@ -121,7 +121,7 @@ With `any`, the user selects the host. The destination policy limits the choice:
 
 The legacy HTTP transport uses two HTTP connections for one tunnel, with the same `Rdg-Connection-Id` header.
 rdpgw attaches the second connection only if it has the same user name and client IP address as the first.
-In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 ### Untrusted callers of rdpgw-auth
 
@@ -203,7 +203,7 @@ The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes.
 rdpgw accepts the cookie for 120 seconds after it sets the cookie. The browser also deletes the cookie after 120 seconds.
 If the cookie is older than 120 seconds or rdpgw cannot read it, rdpgw starts a new session.
 With [`Server.SessionStore: file`](configuration.md#serversessionstore), the cookie holds only a session ID.
-The data is then in files in the temporary directory of the system, with mode 0600.
+The data is then in files in the directory `rdpgw-sessions` in the temporary directory of the system, with mode 0600. rdpgw removes the files that are older than the session lifetime.
 
 ## Hardening
 

@@ -183,7 +183,8 @@ type ServerConfig struct {
 	SessionEncryptionKey string `koanf:"sessionencryptionkey"`
 	// SessionStore sets where rdpgw keeps the session data of browsers:
 	//   - `cookie`: in an encrypted cookie in the browser.
-	//   - `file`: in files in the temporary directory of the operating system.
+	//   - `file`: in files in the directory `rdpgw-sessions` in the temporary
+	//     directory of the operating system. rdpgw removes expired files.
 	//     Each rdpgw instance then has its own sessions.
 	//
 	// rdpgw uses `cookie` for all other values. The session cookie expires
@@ -232,14 +233,13 @@ type ServerConfig struct {
 	// You can set more than one mode. You cannot set `ntlm` and `kerberos`
 	// together: rdpgw refuses to start.
 	//
-	// rdpgw accepts `openid` together with `local`, `ntlm` or `kerberos` at
-	// start, but this combination does not work. `openid` requires
+	// With `openid` together with `local`, `ntlm` or `kerberos`, the gateway
+	// asks for both: the HTTP sign-in and the PAA token. `openid` requires
 	// Caps.TokenAuth, and Caps.TokenAuth applies to every gateway client.
-	// Clients of `local`, `ntlm` and `kerberos` do not get a PAA token from
-	// `/connect`, so the gateway refuses them in the handshake.
+	// Thus each client must use an RDP file from `/connect`; a client
+	// without such a file cannot connect.
 	//
-	// Do not enable `openid` and `header` together: the gateway endpoint
-	// then refuses all clients.
+	// rdpgw does not start with `openid` and `header` together.
 	//
 	// The default is `openid`. Thus, without this key, rdpgw needs
 	// OpenId.ProviderUrl and stops when it cannot reach the IdP.

@@ -89,7 +89,7 @@ We tested the examples in this guide with the WebSocket transport only.
 This guide does not verify the legacy transport through a proxy.
 If a client uses the legacy transport, both requests of one session must reach the same rdpgw instance.
 They must come from the same client IP address and the same user.
-In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 ### Timeouts and buffering
 

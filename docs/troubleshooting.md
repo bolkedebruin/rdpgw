@@ -551,7 +551,7 @@ Cause: the host that the client asked for does not agree with [`Server.HostSelec
 
 - `roundrobin` and `unsigned`: `<host>` is not in `Server.Hosts`. The text must be the same, with the port. mstsc sends the port also for 3389.
 - `any`: `<host>` is a private address, a loopback address, or a port that is not permitted. See [`destination not allowed`](#destination-not-allowed-reason).
-- `signed`: rdpgw 3.1.3 refuses every tunnel in this mode at the gateway. Use a different mode.
+- `signed`: rdpgw 3.1.4 refuses every tunnel in this mode at the gateway. Use a different mode.
 - With `Caps.TokenAuth`, read the line before this line. If it is [`Client specified host <a> does not match token host <b>`](#client-specified-host-a-does-not-match-token-host-b) or [`Current client ip address <a> does not match token client ip <b>`](#current-client-ip-address-a-does-not-match-token-client-ip-b), follow that entry.
 
 Fix:
@@ -576,7 +576,7 @@ Verify: the rdpgw log shows `Connection established`.
 ### `rejecting reuse of Rdg-Connection-Id "<id>" from a different identity`
 
 Cause: the client uses the legacy transport. Its second request came from a different user or a different client IP address than its first request. The client gets `401` with `Tunnel is owned by a different session`.
-In 3.1.3, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
+In 3.0.0 to 3.1.4, clients that use the legacy HTTP transport cannot connect when `openid` or `header` is the only authentication method. Use a client that uses WebSocket.
 
 Fix:
 
