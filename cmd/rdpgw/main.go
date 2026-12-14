@@ -215,6 +215,10 @@ func main() {
 		SendBuf:       conf.Server.SendBuf,
 	}
 
+	if conf.Server.HostSelection == "any" {
+		gw.Dial = security.Destinations.Dial
+	}
+
 	if conf.Caps.TokenAuth {
 		gw.CheckPAACookie = security.CheckPAACookie
 		gw.CheckHost = security.CheckSession(security.CheckHost)

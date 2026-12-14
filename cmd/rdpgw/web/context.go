@@ -50,6 +50,44 @@ func remoteIsTrustedProxy(remoteAddr string) bool {
 	return false
 }
 
+// clientAddress returns the client ip of a request and the proxies it
+// passed. Each proxy adds the address it received the request from to the
+// end of X-Forwarded-For, and a client can put any value at the start.
+// So the client is the last address that is not a trusted proxy, read
+// from the end. The header is only used when the request comes from a
+// trusted proxy.
+func clientAddress(remoteAddr string, forwardedFor []string) (string, []string) {
+	clientIp, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		clientIp = remoteAddr
+	}
+	if !remoteIsTrustedProxy(remoteAddr) {
+		return clientIp, nil
+	}
+
+	var hops []string
+	for _, h := range forwardedFor {
+		for _, a := range strings.Split(h, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				hops = append(hops, a)
+			}
+		}
+	}
+	if len(hops) == 0 {
+		return clientIp, nil
+	}
+
+	i := len(hops) - 1
+	for i > 0 && remoteIsTrustedProxy(hops[i]) {
+		i--
+	}
+	var proxies []string
+	if i+1 < len(hops) {
+		proxies = hops[i+1:]
+	}
+	return hops[i], proxies
+}
+
 func EnrichContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := GetSessionIdentity(r)
@@ -71,25 +109,7 @@ func EnrichContext(next http.Handler) http.Handler {
 
 		id.SetAttribute(identity.AttrRemoteAddr, r.RemoteAddr)
 
-		remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			remoteHost = r.RemoteAddr
-		}
-
-		clientIp := remoteHost
-		var proxies []string
-		if remoteIsTrustedProxy(r.RemoteAddr) {
-			if h := r.Header.Get("X-Forwarded-For"); h != "" {
-				ips := strings.Split(h, ",")
-				for i := range ips {
-					ips[i] = strings.TrimSpace(ips[i])
-				}
-				clientIp = ips[0]
-				if len(ips) > 1 {
-					proxies = ips[1:]
-				}
-			}
-		}
+		clientIp, proxies := clientAddress(r.RemoteAddr, r.Header.Values("X-Forwarded-For"))
 		id.SetAttribute(identity.AttrClientIp, clientIp)
 		id.SetAttribute(identity.AttrProxies, proxies)
 

@@ -1,5 +1,49 @@
 # Upgrading
 
+## Upgrading from 3.1.2 to 3.1.3
+
+### Configuration errors stop the gateway at start
+
+The gateway refuses to start when:
+
+- A value has the wrong type, for example `TokenAuth: maybe`. Before, the
+  error was logged nowhere and the gateway started.
+- The configuration file, or the environment, sets one option twice with
+  a different case or spelling, for example `Server.Tls` and `server.tls`,
+  or `RDPGW_SERVER__SESSION_KEY` and `RDPGW_SERVER__SESSIONKEY`. Keep one.
+- `header` is the only authentication method for the gateway and
+  `Caps.TokenAuth` is false. Enable `Caps.TokenAuth`, or also enable
+  `ntlm`, `local` or `kerberos`.
+- A key is set to `prettypleasereplacemeinproductio` or
+  `your-32-character-encryption-key`, which are in published examples.
+
+Option names are not case sensitive. A file value now always overrides
+the default, also when its spelling differs from the spelling in the
+documentation.
+
+### The session cookie is valid for two minutes
+
+The gateway accepts the session cookie for 120 seconds after it is set,
+the same time after which the browser drops it. The cookie is now sent
+with the `Secure`, `HttpOnly` and `SameSite=Lax` attributes, so the pages
+that set it must be served over HTTPS or from `localhost`. An expired or
+unreadable cookie starts a new session instead of an error.
+
+### The client address is read from the end of `X-Forwarded-For`
+
+With `Server.TrustedProxies` set, the client address is the last address
+in `X-Forwarded-For` that is not a trusted proxy. All `X-Forwarded-For`
+headers of the request are read. Add every proxy between the client and
+the gateway to `Server.TrustedProxies`, or the address of the closest
+untrusted proxy is used as the client address.
+
+### `hostselection: any` checks the address it connects to
+
+The destination policy is also applied to the address the gateway
+connects to, after name resolution. The shared address space
+`100.64.0.0/10` and NAT64 addresses of private IPv4 ranges are not
+public. Set `Server.AllowPrivateDestinations` to allow them.
+
 ## Upgrading from 3.0 to 3.1
 
 ### The Windows App is now offered NTLM
