@@ -272,16 +272,17 @@ type ServerConfig struct {
 	// TrustedProxies is the list of reverse proxies, as CIDR ranges, for
 	// example `10.0.0.0/24`. When a request comes from an address in these
 	// ranges, rdpgw takes the client IP address from the `X-Forwarded-For`
-	// header. For other requests, rdpgw ignores
-	// `X-Forwarded-For` and uses the TCP peer address. rdpgw stops when an
-	// entry is not a valid CIDR range.
+	// headers: it is the last address that is not in these ranges. For
+	// other requests, rdpgw ignores `X-Forwarded-For` and uses the TCP peer
+	// address. rdpgw stops when an entry is not a valid CIDR range.
 	//
 	// rdpgw uses the client IP address for Security.VerifyClientIp and to
 	// select Server.GatewayAddressIPv4 or Server.GatewayAddressIPv6.
 	// Header.TrustedProxies is a different key.
 	//
-	// Security: the proxy must replace the `X-Forwarded-For` header that the
-	// client sent, not append to it.
+	// Security: add each proxy between the client and rdpgw. Versions
+	// before 3.1.3 need a proxy that replaces the `X-Forwarded-For` header
+	// that the client sent.
 	TrustedProxies []string `koanf:"trustedproxies"`
 }
 

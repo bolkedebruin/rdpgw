@@ -18,31 +18,29 @@ rdpgw reads its configuration from three sources. A later source replaces a valu
    If the file does not exist, rdpgw logs `Config file rdpgw.yaml not found, using defaults and environment` and continues.
 3. Environment variables that start with `RDPGW_`.
 
-Check each key name and value against this page. rdpgw does not check them for you.
+A value from the environment overrides the same key in the YAML file.
+rdpgw does not report a key name that it does not know. Check each key name against this page.
 At start, rdpgw logs a message for each key that it replaces with a computed value.
-It stops with a message for each error in the list below.
+rdpgw does not start when a value has the wrong type, or when one source sets a key two times. It also stops with a message for each error in the list below.
 
 ### Spelling of keys in the YAML file
 
-- Write the section names (`Server`, `OpenId`, `Kerberos`, `Header`, `Caps`, `Security`, `Client`) exactly as shown. rdpgw ignores a section with a different spelling, for example `server` or `OpenID`.
-- Write each key in a section exactly as shown on this page, or in lower case. For example, `HostSelection` and `hostselection` are correct.
-- Do not use other spellings, for example `hostSelection` or `HOSTSELECTION`.
+Section names and key names are not case sensitive. For example, `HostSelection`, `hostselection` and `HOSTSELECTION` are the same key, and `Server` and `server` are the same section.
+This page uses the spelling of the code. Set each key one time only: rdpgw does not start when the file sets a key two times with different spellings.
 
 ### Environment variables
 
 Each key has an environment variable. The tables show its name. rdpgw makes the key from the name with these rules:
 
-1. rdpgw removes the `RDPGW_` prefix and changes the name to lower case.
+1. rdpgw removes the `RDPGW_` prefix.
 2. A double underscore (`__`) separates the section from the key.
-3. A single underscore starts a new word. rdpgw removes it and writes the next letter in upper case.
+3. rdpgw removes each single underscore. Case is not important.
 
 For example, `RDPGW_SERVER__HOST_SELECTION` sets [`Server.HostSelection`](#serverhostselection), and `RDPGW_OPEN_ID__PROVIDER_URL` sets [`OpenId.ProviderUrl`](#openidproviderurl).
 
-- Use the names exactly as shown. `RDPGW_OPENID__PROVIDER_URL` makes the section `Openid`, and rdpgw ignores it.
-  Do not use other names for the same key, for example `RDPGW_SERVER__HOSTSELECTION`.
+- Set each key with one variable only. For example, do not set `RDPGW_SERVER__HOST_SELECTION` and `RDPGW_SERVER__HOSTSELECTION` together: rdpgw does not start.
 - For a list, separate the items with spaces: `RDPGW_SERVER__AUTHENTICATION="local ntlm"`. rdpgw does not split a value at commas.
-  A value with a space always becomes a list. Thus a string value cannot contain a space.
-- Set each key in one place only: in the YAML file or in the environment, not in both.
+  A value with a space always becomes a list. Thus a string value cannot contain a space: rdpgw does not start.
 
 rdpgw-auth does not read environment variables for its configuration.
 
@@ -67,6 +65,8 @@ rdpgw refuses to start when a key or token key has one of these example values:
 - `thisisasessionkeyreplacethisnunu!`
 - `thisisasessionkeyreplacethisnunu`
 - `thisisasessionencryptionkey12345`
+- `prettypleasereplacemeinproductio`
+- `your-32-character-encryption-key`
 
 ### Errors that stop rdpgw at start
 
@@ -74,6 +74,7 @@ The Required line of a key shows when rdpgw refuses to start without it. rdpgw a
 
 - `ntlm` and `kerberos` together in [`Server.Authentication`](#serverauthentication). Message: `ntlm and kerberos authentication are not stackable`.
 - `openid` in [`Server.Authentication`](#serverauthentication) with [`Caps.TokenAuth`](#capstokenauth) set to `false`. Message: `openid is configured but tokenauth disabled`.
+- `header` as the only gateway method in [`Server.Authentication`](#serverauthentication) (no `ntlm`, `local` or `kerberos`) with [`Caps.TokenAuth`](#capstokenauth) set to `false`. Message: `header authentication is configured but tokenauth disabled; enable caps.tokenauth or add kerberos, local or ntlm for the gateway`.
 - `local` or `basic` in [`Server.Authentication`](#serverauthentication) with [`Server.Tls`](#servertls) set to `disable`. Message: `basicauth=local and tls=disable are mutually exclusive`.
 
 ## Server
@@ -329,11 +330,11 @@ rdpgw checks the port when it makes the RDP file, and again when the client open
 - Default: empty list
 - Environment variable: `RDPGW_SERVER__TRUSTED_PROXIES`
 
-`Server.TrustedProxies` is the list of reverse proxies, as CIDR ranges, for example `10.0.0.0/24`. When a request comes from an address in these ranges, rdpgw takes the client IP address from the `X-Forwarded-For` header. For other requests, rdpgw ignores `X-Forwarded-For` and uses the TCP peer address. rdpgw stops when an entry is not a valid CIDR range.
+`Server.TrustedProxies` is the list of reverse proxies, as CIDR ranges, for example `10.0.0.0/24`. When a request comes from an address in these ranges, rdpgw takes the client IP address from the `X-Forwarded-For` headers: it is the last address that is not in these ranges. For other requests, rdpgw ignores `X-Forwarded-For` and uses the TCP peer address. rdpgw stops when an entry is not a valid CIDR range.
 
 rdpgw uses the client IP address for [`Security.VerifyClientIp`](#securityverifyclientip) and to select [`Server.GatewayAddressIPv4`](#servergatewayaddressipv4) or [`Server.GatewayAddressIPv6`](#servergatewayaddressipv6). [`Header.TrustedProxies`](#headertrustedproxies) is a different key.
 
-**Security:** the proxy must replace the `X-Forwarded-For` header that the client sent, not append to it.
+**Security:** add each proxy between the client and rdpgw. Versions before 3.1.3 need a proxy that replaces the `X-Forwarded-For` header that the client sent.
 
 ## OpenId
 

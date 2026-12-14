@@ -24,7 +24,7 @@ var checkedMessages = []struct{ file, text string }{
 	{rdpgwConfigFile, "ntlm and kerberos authentication are not stackable"},
 	{rdpgwConfigFile, "openid is configured but tokenauth disabled"},
 	{rdpgwConfigFile, "basicauth=local and tls=disable are mutually exclusive"},
-	{rdpgwConfigFile, `"Server.Authentication"`},
+	{rdpgwConfigFile, `"server.authentication"`},
 	{authConfigFile, "Config file %s not found, skipping config file"},
 	{rdpgwMainFile, `default:"rdpgw.yaml"`},
 	{authMainFile, `default:"rdpgw-auth.yaml"`},

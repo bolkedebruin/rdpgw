@@ -61,7 +61,7 @@ rdpgw accepts the session cookie for 120 seconds after it sets the cookie.
 The browser also deletes the cookie after 120 seconds.
 The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes.
 Thus, serve the web pages over HTTPS or from `localhost`.
-If the cookie is expired or rdpgw cannot read it, rdpgw starts a new session.
+If the cookie has expired or rdpgw cannot read it, rdpgw starts a new session.
 
 ### The client address comes from the end of `X-Forwarded-For`
 
@@ -179,12 +179,12 @@ Applies to: you run the rdpgw container image.
 
 Two changes to `dev/docker/Dockerfile` and the dev image's entrypoint:
 
-* The build step that ran `openssl genrsa` / `openssl x509` and shipped
+- The build step that ran `openssl genrsa` / `openssl x509` and shipped
   the resulting key/cert in the image is gone. The runtime image now
   contains `openssl` and the entrypoint mints an ephemeral self-signed
   cert at first start when no cert is mounted at the configured path.
   Each container instance gets its own key.
-* The entrypoint runs as UID 1001 throughout. These parts are removed:
+- The entrypoint runs as UID 1001 throughout. These parts are removed:
   the previous `USER 0` block, the dead `createusers.txt` loop in
   `run.sh`, and the `chmod u+s` on `rdpgw-auth`. That `chmod` set the
   bit on a file owned by 1001, so it had no effect.
@@ -227,8 +227,8 @@ rdpgw-auth previously created its socket world-writable
 (`Umask(0)`) and accepted any local UID that could `connect(2)` to it.
 Two changes:
 
-* The socket is now created with mode `0660` (no access for `other`).
-* rdpgw-auth reads `SO_PEERCRED` on every accepted connection and
+- The socket is now created with mode `0660` (no access for `other`).
+- rdpgw-auth reads `SO_PEERCRED` on every accepted connection and
   rejects callers whose UID is not on the allow-list. The default
   allow-list is the UID that rdpgw-auth runs as.
 

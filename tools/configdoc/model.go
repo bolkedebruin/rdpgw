@@ -150,16 +150,32 @@ func readLoad(fn *ast.FuncDecl, fset *token.FileSet) (loadInfo, error) {
 	li := loadInfo{sections: map[string]string{}, defaults: map[string]string{}}
 	var err error
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if err != nil {
+			return false
+		}
+		// A table entry {"server", &c.Server} loads a section.
+		if cl, ok := n.(*ast.CompositeLit); ok && len(cl.Elts) == 2 {
+			name, ok1 := stringLit(cl.Elts[0])
+			ue, ok2 := cl.Elts[1].(*ast.UnaryExpr)
+			if ok1 && ok2 && ue.Op == token.AND {
+				if sel, ok := ue.X.(*ast.SelectorExpr); ok {
+					li.sections[sel.Sel.Name] = name
+					li.order = append(li.order, sel.Sel.Name)
+				}
+			}
+			return true
+		}
 		call, ok := n.(*ast.CallExpr)
-		if !ok || err != nil {
+		if !ok {
 			return true
 		}
 		switch {
 		case selectorCall(call, "", "UnmarshalWithConf") && len(call.Args) >= 2:
 			name, ok := stringLit(call.Args[0])
 			if !ok {
-				err = fmt.Errorf("%s: UnmarshalWithConf without a string literal path", fset.Position(call.Pos()))
-				return false
+				// A loop over a table of sections; the table entries are
+				// read as composite literals.
+				return true
 			}
 			ue, ok := call.Args[1].(*ast.UnaryExpr)
 			if !ok {
@@ -174,6 +190,10 @@ func readLoad(fn *ast.FuncDecl, fset *token.FileSet) (loadInfo, error) {
 			li.sections[sel.Sel.Name] = name
 			li.order = append(li.order, sel.Sel.Name)
 		case selectorCall(call, "confmap", "Provider") && len(call.Args) >= 1:
+			if _, ok := call.Args[0].(*ast.Ident); ok {
+				// The defaults are a package variable; readConfig reads them.
+				return true
+			}
 			cl, ok := call.Args[0].(*ast.CompositeLit)
 			if !ok {
 				err = fmt.Errorf("%s: confmap.Provider without a map literal", fset.Position(call.Pos()))
@@ -199,6 +219,38 @@ func readLoad(fn *ast.FuncDecl, fset *token.FileSet) (loadInfo, error) {
 		return true
 	})
 	return li, err
+}
+
+// readDefaultsVar adds the entries of a package variable named defaults,
+// a map literal, to defs.
+func readDefaultsVar(f *ast.File, defs map[string]string) error {
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				if n.Name != "defaults" || i >= len(vs.Values) {
+					continue
+				}
+				cl, ok := vs.Values[i].(*ast.CompositeLit)
+				if !ok {
+					return fmt.Errorf("defaults is not a map literal")
+				}
+				for _, elt := range cl.Elts {
+					kv := elt.(*ast.KeyValueExpr)
+					k, ok := stringLit(kv.Key)
+					if !ok {
+						return fmt.Errorf("default key is not a string literal")
+					}
+					defs[k] = exprString(kv.Value)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func exprString(e ast.Expr) string {
@@ -273,13 +325,24 @@ func readConfig(root, rel, name string) (program, error) {
 	if !ok {
 		return p, fmt.Errorf("%s: no Configuration struct", rel)
 	}
-	load := findFunc(f, "Load")
+	load := findFunc(f, "load")
 	if load == nil {
-		return p, fmt.Errorf("%s: no Load function", rel)
+		load = findFunc(f, "Load")
+	}
+	if load == nil {
+		return p, fmt.Errorf("%s: no load or Load function", rel)
 	}
 	li, err := readLoad(load, fset)
 	if err != nil {
 		return p, err
+	}
+	if err := readDefaultsVar(f, li.defaults); err != nil {
+		return p, fmt.Errorf("%s: %w", rel, err)
+	}
+	// Names are not case sensitive: compare defaults in lower case.
+	lowerDefaults := make(map[string]string, len(li.defaults))
+	for k, v := range li.defaults {
+		lowerDefaults[strings.ToLower(k)] = v
 	}
 	p.EnvPrefix = li.envPrefix
 	p.Placeholders = readStringSlice(f, "knownDefaultSecrets")
@@ -291,6 +354,8 @@ func readConfig(root, rel, name string) (program, error) {
 			if !ok {
 				return p, fmt.Errorf("%s: Configuration.%s is never loaded with UnmarshalWithConf", rel, fname.Name)
 			}
+			// Section names are not case sensitive; document the field name.
+			secName = fname.Name
 			sec := section{Name: secName, Field: fname.Name}
 			var elem ast.Expr = fld.Type
 			if at, ok := elem.(*ast.ArrayType); ok {
@@ -342,9 +407,9 @@ func readConfig(root, rel, name string) (program, error) {
 						k.Path = secName + "[]." + n.Name
 					} else {
 						k.Path = secName + "." + n.Name
-						if v, ok := li.defaults[k.Path]; ok {
+						if v, ok := lowerDefaults[strings.ToLower(k.Path)]; ok {
 							k.Default, k.HasDef = v, true
-							usedDefaults[k.Path] = true
+							usedDefaults[strings.ToLower(k.Path)] = true
 						}
 						if p.EnvPrefix != "" {
 							k.Env = p.EnvPrefix + envWords(secName) + "__" + envWords(n.Name)
@@ -360,7 +425,7 @@ func readConfig(root, rel, name string) (program, error) {
 		}
 	}
 	for k := range li.defaults {
-		if !usedDefaults[k] {
+		if !usedDefaults[strings.ToLower(k)] {
 			p.UnusedDefaults = append(p.UnusedDefaults, k)
 		}
 	}

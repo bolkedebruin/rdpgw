@@ -114,7 +114,8 @@ Without `Server.TrustedProxies`, rdpgw ignores `X-Forwarded-For` and uses the pr
 Do these steps:
 
 1. Set `Server.TrustedProxies` to the address or the network of the proxy. Do not add client networks.
-2. Configure the proxy to replace `X-Forwarded-For` with the IP address of the client. Do not let the proxy append to a value that the client sent.
+2. Configure the proxy to replace `X-Forwarded-For` with the IP address of the client.
+   From 3.1.3, rdpgw takes the last address that is not a trusted proxy, so a proxy that appends to the header also works. Versions before 3.1.3 need a proxy that replaces the header.
 3. Send `/connect` and `/remoteDesktopGateway/` through the same proxy, so that rdpgw sees the same client address on both.
 
 `Header.TrustedProxies` is a different setting. It controls which peers can send the user name header for header authentication. See [`Header.TrustedProxies`](configuration.md#headertrustedproxies).

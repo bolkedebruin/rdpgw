@@ -170,21 +170,15 @@ func TestEnvironmentFacts(t *testing.T) {
 	if !reflect.DeepEqual(c.Server.Authentication, []string{"local,ntlm"}) {
 		t.Errorf("comma: %#v", c.Server.Authentication)
 	}
-	// A string value cannot contain a space.
-	c = loadWithEnv(t, map[string]string{
-		"RDPGW_SERVER__AUTHENTICATION": "none",
-		"RDPGW_OPEN_ID__CLIENT_SECRET": "a b",
-	})
-	if c.OpenId.ClientSecret == "a b" {
-		t.Errorf("string with a space was kept: %q", c.OpenId.ClientSecret)
-	}
-	// A wrong section spelling is ignored.
+	// A string value with a space makes rdpgw stop at start. config.Load
+	// exits, so that case is tested in the config package.
+	// Case and underscores in names are not important.
 	c = loadWithEnv(t, map[string]string{
 		"RDPGW_SERVER__AUTHENTICATION": "none",
 		"RDPGW_OPENID__CLIENT_ID":      "x",
 	})
-	if c.OpenId.ClientId != "" {
-		t.Errorf("RDPGW_OPENID__ was not ignored")
+	if c.OpenId.ClientId != "x" {
+		t.Errorf("RDPGW_OPENID__CLIENT_ID did not set OpenId.ClientId: %q", c.OpenId.ClientId)
 	}
 }
 
@@ -211,18 +205,17 @@ func loadYAML(t *testing.T, yaml string, env map[string]string) config.Configura
 func TestYAMLSpelling(t *testing.T) {
 	const auth = "Server:\n  Authentication: none\n"
 	for i := 0; i < 10; i++ {
-		// Exact spelling and lower case replace the default.
+		// Every spelling replaces the default.
 		if c := loadYAML(t, auth+"  HostSelection: any\n", nil); c.Server.HostSelection != "any" {
 			t.Fatalf("HostSelection: got %q", c.Server.HostSelection)
 		}
 		if c := loadYAML(t, auth+"  hostselection: any\n", nil); c.Server.HostSelection != "any" {
 			t.Fatalf("hostselection: got %q", c.Server.HostSelection)
 		}
-		// A section with a different spelling is ignored.
-		if c := loadYAML(t, "server:\n  authentication: none\n  hostselection: any\n", nil); c.Server.HostSelection != "roundrobin" {
+		if c := loadYAML(t, "SERVER:\n  authentication: none\n  hostSelection: any\n", nil); c.Server.HostSelection != "any" {
 			t.Fatalf("lower-case section: got %q", c.Server.HostSelection)
 		}
-		// The environment replaces a file value with the same spelling.
+		// The environment replaces a file value.
 		if c := loadYAML(t, auth+"  HostSelection: unsigned\n", map[string]string{"RDPGW_SERVER__HOST_SELECTION": "any"}); c.Server.HostSelection != "any" {
 			t.Fatalf("env over HostSelection: got %q", c.Server.HostSelection)
 		}
