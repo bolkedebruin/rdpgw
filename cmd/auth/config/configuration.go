@@ -95,8 +95,11 @@ func load(configFile string) (Configuration, error) {
 	k.Load(confmap.Provider(map[string]interface{}{
 		"Ntlm.Backend":              NtlmBackendFile,
 		"Ntlm.Winbind.NtlmAuthPath": "/usr/bin/ntlm_auth",
-		"Ntlm.Winbind.Timeout":      10,
-		"Ntlm.Winbind.MaxHelpers":   64,
+		// Below the 5 seconds that the gateway waits for rdpgw-auth
+		// (Server.BasicAuthTimeout), so that a domain controller that
+		// does not answer is reported as such.
+		"Ntlm.Winbind.Timeout":    4,
+		"Ntlm.Winbind.MaxHelpers": 64,
 	}, "."), nil)
 
 	if _, err := os.Stat(configFile); os.IsNotExist(err) {

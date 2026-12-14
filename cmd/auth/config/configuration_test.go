@@ -45,7 +45,7 @@ Users:
 		t.Errorf("unexpected users: %+v", c.Users)
 	}
 	w := c.Ntlm.Winbind
-	if w.NtlmAuthPath != "/usr/bin/ntlm_auth" || w.Timeout != 10 || len(w.AllowedDomains) != 0 || w.MaxHelpers != 64 {
+	if w.NtlmAuthPath != "/usr/bin/ntlm_auth" || w.Timeout != 4 || len(w.AllowedDomains) != 0 || w.MaxHelpers != 64 {
 		t.Errorf("unexpected winbind defaults: %+v", w)
 	}
 }
