@@ -94,6 +94,9 @@ For detailed PAM setup including LDAP integration, container deployment, and com
 
 ### NTLM Authentication
 
+Microsoft has deprecated NTLM, and rdpgw supports it for compatibility only. Prefer Kerberos or
+OpenID Connect where your clients support them.
+
 For detailed NTLM setup including user management, security considerations, and deployment options, see the [NTLM Authentication Documentation](docs/ntlm-authentication.md).
 
 ### Header Authentication (Proxy Integration)
