@@ -68,12 +68,16 @@ func newFakeWinbind(t *testing.T) (*WinbindBackend, string) {
 	}
 	t.Setenv("FAKE_CHALLENGE", base64.StdEncoding.EncodeToString(cm.Bytes()))
 
-	return &WinbindBackend{
+	b := &WinbindBackend{
 		NtlmAuthPath:        path,
 		RequireMembershipOf: `EXAMPLE\RDP Users`,
 		Timeout:             2 * time.Second,
 		AllowedDomains:      []string{"EXAMPLE"},
-	}, argsFile
+	}
+	// The CHALLENGE of go-ntlm carries no DNS names. Keep the warning
+	// about that out of the logs of the tests.
+	b.challengeChecked.Store(true)
+	return b, argsFile
 }
 
 func runWinbindHandshake(t *testing.T, server *NTLMAuth, username, password string) *auth.NtlmResponse {

@@ -5,7 +5,9 @@ package ntlm
 import (
 	"bytes"
 	"encoding/binary"
+	"log"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,8 +25,10 @@ import (
 //
 //	RDPGW_TEST_NTLM_AUTH     ntlm_auth binary (default /usr/bin/ntlm_auth)
 //	RDPGW_TEST_NETBIOS_NAME  "netbios name" of smb.conf (required)
-//	RDPGW_TEST_DNS_DOMAIN    expected MsvAvDnsDomainName: the domain part
-//	                         of the host name, empty for a short host
+//	RDPGW_TEST_DNS_DOMAIN    the domain part of the host name, expected
+//	                         as MsvAvDnsDomainName. Empty for a short
+//	                         host name: the test then expects the
+//	                         warning of the backend about the missing
 //	                         name (required, may be empty)
 
 // testSID is passed as --require-membership-of. A SID needs no name
@@ -77,9 +81,12 @@ func TestIntegrationWinbindChallenge(t *testing.T) {
 				RequireMembershipOf: testSID,
 				Timeout:             10 * time.Second,
 			}
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
 			c := b.NewContext()
 			raw, err := c.Negotiate(negotiateMessage(tc.flags))
 			c.Close()
+			log.SetOutput(os.Stderr)
 			if err != nil {
 				t.Fatalf("negotiate failed: %s", err)
 			}
@@ -109,14 +116,28 @@ func TestIntegrationWinbindChallenge(t *testing.T) {
 				{ntlm.MsvAvNbDomainName, "MsvAvNbDomainName", netbiosName},
 				{ntlm.MsvAvNbComputerName, "MsvAvNbComputerName", netbiosName},
 				{ntlm.MsvAvDnsComputerName, "MsvAvDnsComputerName", hostname},
-				// Windows clients need the DNS domain name; ntlm_auth
-				// takes it from the host name, which must therefore be
-				// fully qualified.
-				{ntlm.MsvAvDnsDomainName, "MsvAvDnsDomainName", dnsDomain},
 			} {
 				if got := cm.TargetInfo.StringValue(av.id); got != av.want {
 					t.Errorf("%s %q, want %q", av.name, got, av.want)
 				}
+			}
+
+			// Windows clients need the DNS domain name; ntlm_auth takes
+			// it from the host name, which must therefore be fully
+			// qualified. With a short host name the backend has to warn.
+			const warning = "has no MsvAvDnsDomainName"
+			warned := strings.Contains(logged.String(), warning)
+			if dnsDomain == "" {
+				if !warned {
+					t.Errorf("no warning about the missing MsvAvDnsDomainName; log:\n%s", logged.String())
+				}
+				return
+			}
+			if got := cm.TargetInfo.StringValue(ntlm.MsvAvDnsDomainName); got != dnsDomain {
+				t.Errorf("MsvAvDnsDomainName %q, want %q", got, dnsDomain)
+			}
+			if warned {
+				t.Errorf("unexpected warning: %s", logged.String())
 			}
 		})
 	}

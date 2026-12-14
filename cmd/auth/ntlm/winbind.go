@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,6 +53,10 @@ type WinbindBackend struct {
 
 	slotsOnce sync.Once
 	slots     chan struct{}
+
+	// challengeChecked is set once a CHALLENGE has been looked at for
+	// its DNS names.
+	challengeChecked atomic.Bool
 }
 
 // DefaultMaxHelpers is the limit on concurrent ntlm_auth processes used
@@ -211,6 +216,7 @@ func (c *winbindContext) Negotiate(negotiate []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("winbind: invalid challenge from ntlm_auth: %w", err)
 		}
+		c.b.checkFirstChallenge(challenge)
 		return challenge, nil
 	case "BH":
 		return nil, fmt.Errorf("winbind: ntlm_auth reported a broken helper state: %s", rest)
