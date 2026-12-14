@@ -2,6 +2,20 @@
 
 RDPGW supports NTLM authentication for simple setup with Windows clients, particularly useful for small deployments with a limited number of users.
 
+## NTLM is deprecated
+
+Microsoft deprecated all versions of NTLM, including NTLMv2, in June 2024.
+NTLMv1 is removed from Windows 11 24H2 and Windows Server 2025, and
+Microsoft plans to disable NTLM by default in a later Windows release.
+NTLMv2 still works today, and rdpgw keeps supporting it for clients that
+cannot use Kerberos, such as the Windows App on macOS, iOS and Android and
+Windows clients outside a domain.
+
+rdpgw only maintains NTLM for compatibility and does not plan new NTLM
+features. Where your clients can use it, prefer
+[Kerberos](kerberos-authentication.md) with the KDC proxy, or
+[OpenID Connect](openid-authentication.md).
+
 ## Advantages
 
 - **Easy Setup**: Simple configuration without external dependencies
@@ -282,12 +296,3 @@ Enable debug logging in `rdpgw-auth` for detailed NTLM protocol analysis:
 ```bash
 ./rdpgw-auth -c /etc/rdpgw-auth.yaml -s /tmp/rdpgw-auth.sock -v
 ```
-
-## Future Enhancements
-
-Planned improvements for NTLM authentication:
-
-- **Database Backend**: Support for SQLite/PostgreSQL user storage
-- **Password Hashing**: Secure password storage options
-- **Group Support**: Role-based access control
-- **Audit Logging**: Enhanced security monitoring
