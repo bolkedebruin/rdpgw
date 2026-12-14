@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -80,5 +82,52 @@ func TestSessionCookieLifetime(t *testing.T) {
 				t.Fatalf("cookie older than MaxAge still gives identity %q", got.UserName())
 			}
 		})
+	}
+}
+
+func TestAnonymousRequestCreatesNoSession(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	InitStore([]byte(testSessionKey), []byte(testEncryptionKey), "file", 0)
+	h := EnrichContext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for i := 0; i < 10; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+		if c := rec.Result().Cookies(); len(c) != 0 {
+			t.Fatalf("anonymous request got a session cookie")
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, sessionDir, "session_*"))
+	if len(files) != 0 {
+		t.Errorf("anonymous requests created %d session files", len(files))
+	}
+}
+
+func TestRemoveExpiredSessions(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	write := func(name string, age time.Duration) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	expired := write("session_old", 10*time.Minute)
+	fresh := write("session_new", 10*time.Second)
+	other := write("other_old", 10*time.Minute)
+
+	removeExpiredSessions(dir, now.Add(-MaxAge*time.Second))
+
+	if _, err := os.Stat(expired); !os.IsNotExist(err) {
+		t.Errorf("expired session file was not removed")
+	}
+	for _, p := range []string{fresh, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was removed", filepath.Base(p))
+		}
 	}
 }

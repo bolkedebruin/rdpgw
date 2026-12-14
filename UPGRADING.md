@@ -17,6 +17,13 @@ With `openid` and `header` both in `Server.Authentication`, the gateway
 endpoint refused every client. rdpgw now does not start with this
 combination. Keep one of the two.
 
+### The file session store uses its own directory
+
+With `Server.SessionStore: file`, rdpgw keeps the session files in
+`rdpgw-sessions` in the temporary directory, and removes files older than
+the session lifetime. Existing sessions in the old location are not used.
+A request without a session cookie no longer creates a session.
+
 ## Upgrading from 3.1.2 to 3.1.3
 
 ### Configuration errors stop the gateway at start

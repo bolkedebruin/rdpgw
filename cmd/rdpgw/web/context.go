@@ -97,11 +97,10 @@ func EnrichContext(next http.Handler) http.Handler {
 		}
 
 		if id == nil {
+			// The handlers that sign the user in save the identity. An
+			// anonymous identity is not saved, so a request without a
+			// session does not create one.
 			id = identity.NewUser()
-			if err := SaveSessionIdentity(r, w, id); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
 		}
 
 		log.Printf("Identity SessionId: %s, UserName: %s: Authenticated: %t",
