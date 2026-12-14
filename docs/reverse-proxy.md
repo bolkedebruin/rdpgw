@@ -107,7 +107,8 @@ HAProxy closed it after `timeout client` and `timeout server` when `timeout tunn
 rdpgw compares client IP addresses in two places:
 
 - With `Caps.TokenAuth` and `Security.VerifyClientIp` (both on by default), the token in the RDP file contains the IP address that downloaded the file. The gateway tunnel must come from the same IP address. See [`Security.VerifyClientIp`](configuration.md#securityverifyclientip).
-- The legacy transport pairs its two requests only when they come from the same IP address, and with the same user if the requests have one.
+- The legacy transport pairs its two requests only when they come from the same IP address.
+  If the requests have a user name, it must also be the same.
 
 Behind a proxy, the TCP peer of rdpgw is the proxy.
 rdpgw uses the `X-Forwarded-For` header only when the TCP peer is in [`Server.TrustedProxies`](configuration.md#servertrustedproxies).

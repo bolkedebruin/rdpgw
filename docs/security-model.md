@@ -204,7 +204,7 @@ The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes.
 rdpgw accepts the cookie for 120 seconds after it sets the cookie. The browser also deletes the cookie after 120 seconds.
 If the cookie is older than 120 seconds or rdpgw cannot read it, rdpgw starts a new session.
 With [`Server.SessionStore: file`](configuration.md#serversessionstore), the cookie holds only a session ID.
-The data is then in files in the directory `rdpgw-sessions` in the temporary directory of the system, with mode 0600. rdpgw removes the files that are older than the session lifetime.
+The data is then in files in the directory `rdpgw-sessions` in the temporary directory of the system, with mode 0600. rdpgw deletes the files that are older than the session lifetime.
 
 ## Hardening
 

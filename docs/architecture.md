@@ -155,7 +155,7 @@ The browser session holds the identity of the user between `/callback` and `/con
 - `cookie` (default): the browser keeps all session data in an encrypted cookie.
   Some IdPs send large tokens, and the cookie can then become too large. Use `file` in that case.
 - `file`: the cookie holds only a session ID. rdpgw writes the data to a file in the directory `rdpgw-sessions` in the temporary directory of the system.
-  rdpgw removes the files that are older than the session lifetime.
+  rdpgw deletes the files that are older than the session lifetime.
   [`Server.MaxSessionLength`](configuration.md#servermaxsessionlength) sets the maximum size of the data. The default is 8192 bytes.
 
 With `file`, each instance has its own session files. Send the browser to the same instance for the whole sign-in.
