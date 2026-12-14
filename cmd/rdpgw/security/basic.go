@@ -16,6 +16,12 @@ var (
 func CheckHost(ctx context.Context, host string) (bool, error) {
 	switch HostSelection {
 	case "any":
+		// The client chooses the host, so check it here as well as when
+		// the RDP file is made: without token auth that check never runs,
+		// and with it the name may resolve differently by now.
+		if err := Destinations.Allow(host); err != nil {
+			return false, err
+		}
 		return true, nil
 	case "signed":
 		// todo get from context?

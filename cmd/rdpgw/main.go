@@ -104,6 +104,8 @@ func main() {
 	security.QuerySigningKey = []byte(conf.Security.QueryTokenSigningKey)
 	security.HostSelection = conf.Server.HostSelection
 	security.Hosts = conf.Server.Hosts
+	security.Destinations = security.NewDestinationPolicy(
+		conf.Server.AllowedDestinationPorts, conf.Server.AllowPrivateDestinations)
 
 	// init session store
 	web.InitStore([]byte(conf.Server.SessionKey),

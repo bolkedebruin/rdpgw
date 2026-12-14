@@ -168,6 +168,9 @@ loopback / RFC1918 / link-local / IPv6 ULA / unspecified / multicast
 address, and any port that is not in `AllowedDestinationPorts`. The
 default port allow-list is `[3389]`.
 
+The check runs when the RDP file is made and again when the client opens
+the connection, also with `Caps.TokenAuth: false`.
+
 If your deployment legitimately reaches private destinations or extra
 ports through `any` mode, opt back in:
 
