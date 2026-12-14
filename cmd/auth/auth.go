@@ -150,6 +150,12 @@ func main() {
 	}
 
 	conf = config.Load(opts.ConfigFile)
+	backend := newNtlmBackend(conf)
+	if w, ok := backend.(*ntlm.WinbindBackend); ok {
+		if err := w.CheckRequiredGroup(); err != nil {
+			log.Fatalf("Invalid configuration: %v", err)
+		}
+	}
 
 	log.Printf("Starting auth server on %s", opts.SocketAddr)
 	cleanup := func() {
@@ -175,7 +181,7 @@ func main() {
 	listener = newGatedListener(listener, allowedUIDs, opts.AllowGID)
 
 	server := grpc.NewServer(grpc.UnaryInterceptor(recoverPanic))
-	service := NewAuthService(opts.ServiceName, newNtlmBackend(conf))
+	service := NewAuthService(opts.ServiceName, backend)
 	auth.RegisterAuthenticateServer(server, service)
 	server.Serve(listener)
 }

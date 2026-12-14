@@ -120,6 +120,25 @@ func TestValidate(t *testing.T) {
 		{"not executable", winbind(func(w *WinbindConfig) { w.NtlmAuthPath = notExecutable }), "is not executable"},
 		{"missing group", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "" }), "RequireMembershipOf must be set"},
 		{"blank group", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = " " }), "RequireMembershipOf must be set"},
+		{"lower case SID", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "s-1-5-32-545" }), ""},
+		// What a doubled backslash in single-quoted or unquoted YAML
+		// gives. The form is right; only winbind can tell that no such
+		// group exists.
+		{"group name, doubled backslash", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = `EXAMPLE\\RDP Users` }), ""},
+		// ntlm_auth would take these for SIDs.
+		{"domain starting with S-", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = `S-CORP\RDP Users` }), "is neither a SID"},
+		{"domain starting with s-", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = `s-corp\RDP Users` }), "is neither a SID"},
+		{"domain starting with S", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = `SALES\RDP Users` }), ""},
+		{"group without domain", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "RDP Users" }), "is neither a SID"},
+		{"group with slash", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "EXAMPLE/RDP Users" }), "is neither a SID"},
+		{"group as UPN", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "rdp-users@example.test" }), "is neither a SID"},
+		{"group without name", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = `EXAMPLE\` }), "is neither a SID"},
+		{"group with empty domain", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = `\RDP Users` }), "is neither a SID"},
+		{"group name with space before", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = ` EXAMPLE\RDP Users` }), "is neither a SID"},
+		{"group name with space after", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = `EXAMPLE\RDP Users ` }), "is neither a SID"},
+		{"SID with space after", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "S-1-5-32-545 " }), "is neither a SID"},
+		{"truncated SID", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "S-1-5" }), "is neither a SID"},
+		{"SID with a letter", winbind(func(w *WinbindConfig) { w.RequireMembershipOf = "S-1-5-21-x" }), "is neither a SID"},
 		{"zero timeout", winbind(func(w *WinbindConfig) { w.Timeout = 0 }), "Timeout must be positive"},
 		{"zero max helpers", winbind(func(w *WinbindConfig) { w.MaxHelpers = 0 }), "MaxHelpers must be positive"},
 		{"negative max helpers", winbind(func(w *WinbindConfig) { w.MaxHelpers = -1 }), "MaxHelpers must be positive"},

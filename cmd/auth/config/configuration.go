@@ -9,6 +9,7 @@ import (
 	"github.com/knadh/koanf/v2"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -57,7 +58,8 @@ type WinbindConfig struct {
 	NtlmAuthPath string `koanf:"ntlmauthpath"`
 	// RequireMembershipOf is passed to ntlm_auth as
 	// --require-membership-of. Required, so that only the members of a
-	// chosen group can log on; accepts a SID or DOMAIN\Group.
+	// chosen group can log on; a SID or DOMAIN\Group. Any other form is
+	// refused at startup.
 	RequireMembershipOf string `koanf:"requiremembershipof"`
 	// Timeout (seconds) for a single exchange with ntlm_auth.
 	Timeout int `koanf:"timeout"`
@@ -112,6 +114,24 @@ func load(configFile string) (Configuration, error) {
 	return c, c.Validate()
 }
 
+var groupSID = regexp.MustCompile(`^[sS]-1-[0-9]+(-[0-9]+)+$`)
+
+// isGroupSID tells whether s has the form of a SID.
+func isGroupSID(s string) bool {
+	return groupSID.MatchString(s)
+}
+
+// isDomainGroupName tells whether s has the form DOMAIN\Group, the only
+// way ntlm_auth accepts a group by name: with a domain, a backslash as
+// the separator, and no leading or trailing space. ntlm_auth reads every
+// value that starts with "S-" as a SID, so a name must not start that
+// way.
+func isDomainGroupName(s string) bool {
+	domain, group, found := strings.Cut(s, `\`)
+	return found && domain != "" && group != "" && s == strings.TrimSpace(s) &&
+		!strings.HasPrefix(strings.ToUpper(s), "S-")
+}
+
 // Validate checks the NTLM backend settings.
 func (c *Configuration) Validate() error {
 	switch c.Ntlm.Backend {
@@ -135,6 +155,9 @@ func (c *Configuration) Validate() error {
 		}
 		if strings.TrimSpace(w.RequireMembershipOf) == "" {
 			return errors.New("Ntlm.Winbind.RequireMembershipOf must be set: name the group (SID or DOMAIN\\Group) whose members may log on")
+		}
+		if !isGroupSID(w.RequireMembershipOf) && !isDomainGroupName(w.RequireMembershipOf) {
+			return fmt.Errorf("Ntlm.Winbind.RequireMembershipOf %q is neither a SID (S-1-...) nor DOMAIN\\Group: ntlm_auth accepts nothing else, and would refuse every logon. It also reads every value that starts with \"S-\" as a SID; give the SID of such a group", w.RequireMembershipOf)
 		}
 		if w.Timeout <= 0 {
 			return errors.New("Ntlm.Winbind.Timeout must be positive")
