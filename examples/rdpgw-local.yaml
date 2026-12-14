@@ -1,0 +1,27 @@
+# rdpgw with local (PAM) authentication over HTTP Basic.
+# rdpgw sends the user name and password to rdpgw-auth, which checks them
+# with PAM. rdpgw-auth must run next to rdpgw.
+# mstsc does not support Basic authentication. Use a client that does,
+# see docs/clients.md.
+# Guide: docs/pam-authentication.md
+# All keys: docs/configuration.md
+Server:
+  Authentication:
+    - local
+  # The host name of the gateway.
+  GatewayAddress: gateway.example.com
+  # TLS certificate and key in PEM format. Local authentication sends
+  # passwords, so rdpgw refuses to start with Tls: disable.
+  CertFile: /etc/rdpgw/gateway.crt
+  KeyFile: /etc/rdpgw/gateway.key
+  # The RDP hosts that users can connect to. Clients must ask for one of
+  # these names exactly, including the port.
+  Hosts:
+    - rdp-host.example.com:3389
+  # The socket of rdpgw-auth. This is the default value. It must be the
+  # same as the -s option of rdpgw-auth.
+  AuthSocket: /tmp/rdpgw-auth.sock
+Caps:
+  # Basic authentication clients do not send a gateway token. Token
+  # authentication must be off.
+  TokenAuth: false

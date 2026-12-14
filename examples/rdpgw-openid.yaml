@@ -1,0 +1,33 @@
+# rdpgw with OpenID Connect (the default authentication mode).
+# Users sign in at https://<GatewayAddress>/connect with your identity
+# provider (IdP) and download an RDP file with a short-lived token.
+# Guide: docs/openid-authentication.md
+# All keys: docs/configuration.md
+#
+# Replace every value that starts with REPLACE-ME.
+# A key that is not exactly 32 characters long is replaced with a random
+# key at start. Generate each key with: openssl rand -hex 16
+Server:
+  Authentication:
+    - openid
+  # The public host name of the gateway. Clients connect to this name, and
+  # the IdP redirects to https://<GatewayAddress>/callback after sign-in.
+  GatewayAddress: gateway.example.com
+  # TLS certificate and key in PEM format. The certificate must match
+  # GatewayAddress. Remove both lines to get a certificate from Let's
+  # Encrypt instead (needs port 80 open to the internet).
+  CertFile: /etc/rdpgw/gateway.crt
+  KeyFile: /etc/rdpgw/gateway.key
+  # The RDP hosts that users can connect to.
+  Hosts:
+    - rdp-host.example.com:3389
+  # Keys for the session cookie. Use the same keys on all instances.
+  SessionKey: REPLACE-ME-openssl-rand-hex-16
+  SessionEncryptionKey: REPLACE-ME-openssl-rand-hex-16
+OpenId:
+  ProviderUrl: https://idp.example.com/realms/example
+  ClientId: rdpgw
+  ClientSecret: REPLACE-ME-client-secret-from-your-idp
+Security:
+  # Signs the gateway token in the RDP file. Use the same key on all instances.
+  PAATokenSigningKey: REPLACE-ME-openssl-rand-hex-16
