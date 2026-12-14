@@ -119,7 +119,7 @@ func (s *AuthServiceImpl) Authenticate(ctx context.Context, message *auth.UserPa
 }
 
 func (s *AuthServiceImpl) NTLM(ctx context.Context, message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
-	r, err := s.ntlm.Authenticate(message)
+	r, err := s.ntlm.AuthenticateContext(ctx, message)
 
 	if err != nil {
 		log.Printf("[%s] NTLM failed: %s", message.Session, err)
@@ -130,6 +130,12 @@ func (s *AuthServiceImpl) NTLM(ctx context.Context, message *auth.NtlmRequest) (
 	}
 
 	return r, err
+}
+
+// NTLMClose drops the NTLM handshake of a session whose client is gone.
+func (s *AuthServiceImpl) NTLMClose(ctx context.Context, message *auth.NtlmCloseRequest) (*auth.NtlmCloseResponse, error) {
+	s.ntlm.Close(message.Session)
+	return &auth.NtlmCloseResponse{}, nil
 }
 
 func main() {

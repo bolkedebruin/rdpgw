@@ -20,6 +20,9 @@ const _ = grpc.SupportPackageIsVersion7
 type AuthenticateClient interface {
 	Authenticate(ctx context.Context, in *UserPass, opts ...grpc.CallOption) (*AuthResponse, error)
 	NTLM(ctx context.Context, in *NtlmRequest, opts ...grpc.CallOption) (*NtlmResponse, error)
+	// NTLMClose ends the NTLM handshake of a session that will not be
+	// completed, for instance because the client's connection was closed.
+	NTLMClose(ctx context.Context, in *NtlmCloseRequest, opts ...grpc.CallOption) (*NtlmCloseResponse, error)
 }
 
 type authenticateClient struct {
@@ -48,12 +51,24 @@ func (c *authenticateClient) NTLM(ctx context.Context, in *NtlmRequest, opts ...
 	return out, nil
 }
 
+func (c *authenticateClient) NTLMClose(ctx context.Context, in *NtlmCloseRequest, opts ...grpc.CallOption) (*NtlmCloseResponse, error) {
+	out := new(NtlmCloseResponse)
+	err := c.cc.Invoke(ctx, "/auth.Authenticate/NTLMClose", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AuthenticateServer is the server API for Authenticate service.
 // All implementations must embed UnimplementedAuthenticateServer
 // for forward compatibility
 type AuthenticateServer interface {
 	Authenticate(context.Context, *UserPass) (*AuthResponse, error)
 	NTLM(context.Context, *NtlmRequest) (*NtlmResponse, error)
+	// NTLMClose ends the NTLM handshake of a session that will not be
+	// completed, for instance because the client's connection was closed.
+	NTLMClose(context.Context, *NtlmCloseRequest) (*NtlmCloseResponse, error)
 	mustEmbedUnimplementedAuthenticateServer()
 }
 
@@ -66,6 +81,9 @@ func (UnimplementedAuthenticateServer) Authenticate(context.Context, *UserPass) 
 }
 func (UnimplementedAuthenticateServer) NTLM(context.Context, *NtlmRequest) (*NtlmResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method NTLM not implemented")
+}
+func (UnimplementedAuthenticateServer) NTLMClose(context.Context, *NtlmCloseRequest) (*NtlmCloseResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method NTLMClose not implemented")
 }
 func (UnimplementedAuthenticateServer) mustEmbedUnimplementedAuthenticateServer() {}
 
@@ -116,6 +134,24 @@ func _Authenticate_NTLM_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Authenticate_NTLMClose_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NtlmCloseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthenticateServer).NTLMClose(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/auth.Authenticate/NTLMClose",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthenticateServer).NTLMClose(ctx, req.(*NtlmCloseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Authenticate_ServiceDesc is the grpc.ServiceDesc for Authenticate service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -130,6 +166,10 @@ var Authenticate_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "NTLM",
 			Handler:    _Authenticate_NTLM_Handler,
+		},
+		{
+			MethodName: "NTLMClose",
+			Handler:    _Authenticate_NTLMClose_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -307,9 +307,10 @@ func main() {
 	rdp.MatcherFunc(web.NoAuthz).HandlerFunc(auth.SetAuthenticate)
 
 	// ntlm
+	var ntlm *web.NTLMAuthHandler
 	if conf.Server.NtlmEnabled() {
 		log.Printf("enabling NTLM authentication")
-		ntlm := web.NTLMAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout, Unauthorized: auth.SetAuthenticate}
+		ntlm = &web.NTLMAuthHandler{SocketAddress: conf.Server.AuthSocket, Timeout: conf.Server.BasicAuthTimeout, Unauthorized: auth.SetAuthenticate}
 		ntlmHandler := ntlm.NTLMAuth(gw.HandleGatewayProtocol)
 		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNTLM)).HandlerFunc(ntlmHandler)
 		rdp.NewRoute().MatcherFunc(web.AuthScheme(web.SchemeNegotiate)).HandlerFunc(ntlmHandler)
@@ -348,6 +349,13 @@ func main() {
 		Handler:      r,
 		TLSConfig:    cfg,
 		TLSNextProto: make(map[string]func(*http.Server, *tls.Conn, http.Handler)), // disable http2
+	}
+
+	if ntlm != nil {
+		// An NTLM handshake belongs to one client connection and is
+		// dropped when that connection closes.
+		server.ConnContext = ntlm.ConnContext
+		server.ConnState = ntlm.ConnState
 	}
 
 	if conf.Server.Tls == config.TlsDisable {

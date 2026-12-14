@@ -81,6 +81,12 @@ func (f *fakeAuthServer) Authenticate(context.Context, *auth.UserPass) (*auth.Au
 // startFakeAuthServer serves f on a unix socket and returns its path.
 func startFakeAuthServer(t *testing.T, f *fakeAuthServer) string {
 	t.Helper()
+	return startAuthServer(t, f)
+}
+
+// startAuthServer serves f on a unix socket and returns its path.
+func startAuthServer(t *testing.T, f auth.AuthenticateServer) string {
+	t.Helper()
 	socket := filepath.Join(t.TempDir(), "auth.sock")
 	l, err := net.Listen("unix", socket)
 	if err != nil {
