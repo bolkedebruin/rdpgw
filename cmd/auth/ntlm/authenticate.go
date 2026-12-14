@@ -108,12 +108,19 @@ func decodeNtlmString(b []byte, unicode bool) (string, error) {
 	return string(utf16.Decode(units)), nil
 }
 
+// ntlmV1ResponseLen is the size of the NT response of NTLMv1, with or
+// without extended session security. An NTLMv2 response is always longer:
+// a 16 byte proof followed by the client's blob.
+const ntlmV1ResponseLen = 24
+
 // rejectReason says why the handshake must not be passed on to the domain
 // controller, or returns "" if it may be.
 func (f authenticateFields) rejectReason() string {
 	switch {
 	case f.user == "" || f.ntLength == 0:
 		return "anonymous logon"
+	case f.ntLength <= ntlmV1ResponseLen:
+		return "NTLMv1 response"
 	case strings.HasSuffix(f.user, "$"):
 		return "machine account"
 	default:

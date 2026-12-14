@@ -12,6 +12,10 @@ import (
 
 const negotiateOEM = 0x00000002
 
+// ntlmV2Len is the size of an NT response that passes for NTLMv2 in the
+// tests: anything longer than the 24 bytes of NTLMv1.
+const ntlmV2Len = 64
+
 // authenticateMessage builds an AUTHENTICATE message with the given user
 // and domain names, encoded as flags says, and an NT response of ntLength
 // bytes. The other fields are empty.
@@ -55,11 +59,11 @@ func TestParseAuthenticateFields(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := parseAuthenticateFields(authenticateMessage(tc.flags, tc.user, "EXAMPLE", 24))
+			f, err := parseAuthenticateFields(authenticateMessage(tc.flags, tc.user, "EXAMPLE", ntlmV2Len))
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := authenticateFields{user: tc.user, domain: "EXAMPLE", ntLength: 24}
+			want := authenticateFields{user: tc.user, domain: "EXAMPLE", ntLength: ntlmV2Len}
 			if f != want {
 				t.Errorf("got %+v, want %+v", f, want)
 			}
@@ -68,7 +72,7 @@ func TestParseAuthenticateFields(t *testing.T) {
 }
 
 func TestParseAuthenticateFieldsMalformed(t *testing.T) {
-	valid := func() []byte { return authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 24) }
+	valid := func() []byte { return authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", ntlmV2Len) }
 	setField := func(field int, length uint16, offset uint32) []byte {
 		msg := valid()
 		binary.LittleEndian.PutUint16(msg[field:], length)
@@ -124,10 +128,13 @@ func TestWinbindRejectsBeforeRelay(t *testing.T) {
 		ntLength int
 	}{
 		{"anonymous", negotiateUnicode, "", 0},
-		{"empty user name", negotiateUnicode, "", 24},
+		{"empty user name", negotiateUnicode, "", ntlmV2Len},
 		{"empty NT response", negotiateUnicode, "my_username", 0},
-		{"machine account", negotiateUnicode, "my_username$", 24},
-		{"machine account, OEM", negotiateOEM, "my_username$", 24},
+		{"NTLMv1", negotiateUnicode, "my_username", 24},
+		{"NTLMv1, OEM", negotiateOEM, "my_username", 24},
+		{"NT response shorter than NTLMv1", negotiateUnicode, "my_username", 23},
+		{"machine account", negotiateUnicode, "my_username$", ntlmV2Len},
+		{"machine account, OEM", negotiateOEM, "my_username$", ntlmV2Len},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -155,9 +162,49 @@ func TestWinbindRelaysOEMUser(t *testing.T) {
 	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
 		t.Fatal(err)
 	}
-	user, ok, err := c.Authenticate(authenticateMessage(negotiateOEM, "my_username", "EXAMPLE", 24))
+	user, ok, err := c.Authenticate(authenticateMessage(negotiateOEM, "my_username", "EXAMPLE", ntlmV2Len))
 	if err != nil || !ok || user != "my_username" {
 		t.Errorf("got user=%q ok=%v err=%v, want my_username", user, ok, err)
+	}
+}
+
+// TestWinbindRelaysShortestNTLMv2 checks the other side of the NTLMv1
+// boundary: one byte more than an NTLMv1 response is passed on.
+func TestWinbindRelaysShortestNTLMv2(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	c := b.NewContext()
+	defer c.Close()
+	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
+		t.Fatal(err)
+	}
+	user, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 25))
+	if err != nil || !ok || user != "my_username" {
+		t.Errorf("got user=%q ok=%v err=%v, want my_username", user, ok, err)
+	}
+	if got := helperRequests(t); len(got) != 2 || got[1] != "KK" {
+		t.Errorf("ntlm_auth received %q, want the NEGOTIATE and the AUTHENTICATE", got)
+	}
+}
+
+// TestWinbindNTLMv1RejectionLog checks that the log says why an NTLMv1
+// response was refused.
+func TestWinbindNTLMv1RejectionLog(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+
+	b, _ := newFakeWinbind(t)
+	c := b.NewContext()
+	defer c.Close()
+	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 24)); err != nil || ok {
+		t.Fatalf("got ok=%v err=%v, want a rejection without error", ok, err)
+	}
+	want := `winbind: authentication of user "my_username" in domain "EXAMPLE" rejected: NTLMv1 response`
+	if got := strings.TrimSpace(buf.String()); !strings.HasSuffix(got, want) {
+		t.Errorf("log = %q, want it to end in %q", got, want)
 	}
 }
 
@@ -168,7 +215,7 @@ func TestWinbindMalformedAuthenticateNotRelayed(t *testing.T) {
 	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
 		t.Fatal(err)
 	}
-	msg := authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 24)
+	msg := authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", ntlmV2Len)
 	binary.LittleEndian.PutUint32(msg[authUserField+4:], 0xffffffff)
 	if _, ok, err := c.Authenticate(msg); err == nil || ok {
 		t.Errorf("got ok=%v err=%v, want an error", ok, err)

@@ -230,7 +230,7 @@ func TestWinbindTimeout(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", 24))
+	_, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", ntlmV2Len))
 	if err == nil || ok {
 		t.Fatalf("expected a timeout error, got ok=%v err=%v", ok, err)
 	}
@@ -483,7 +483,7 @@ func TestWinbindSlowAuthenticateIsNotExpired(t *testing.T) {
 		t.Fatal("no challenge")
 	}
 	// The fake helper answers this AUTHENTICATE after one second.
-	msg := authenticateMessage(negotiateUnicode, "my_username", "slow", 64)
+	msg := authenticateMessage(negotiateUnicode, "my_username", "slow", ntlmV2Len)
 	res, err = server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
 	if err != nil {
 		t.Fatalf("authenticate: %v", err)
@@ -503,7 +503,7 @@ func TestWinbindHungHelperDoesNotDelayAnswer(t *testing.T) {
 	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
 		t.Fatal(err)
 	}
-	msg := authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", 64)
+	msg := authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", ntlmV2Len)
 	_, err := server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
 	if err == nil {
 		t.Fatal("expected a timeout error")
