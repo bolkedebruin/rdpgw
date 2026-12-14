@@ -1,0 +1,118 @@
+# Contributing to rdpgw
+
+Thank you for your help. This page tells you how to build and test rdpgw, how to change the documentation, and how to write a commit.
+
+## Report a security problem
+
+Do not open a public issue for a security problem. Follow [SECURITY.md](SECURITY.md).
+
+## Build
+
+You need Go 1.26 or later (see `go.mod`) and the PAM development headers.
+rdpgw-auth uses PAM through cgo.
+
+1. Install the PAM headers. On Debian and Ubuntu:
+
+    ```sh
+    sudo apt-get install -y libpam0g-dev
+    ```
+
+2. Build rdpgw and rdpgw-auth:
+
+    ```sh
+    make build
+    ```
+
+    The binaries are in `bin/`.
+
+To build the container image, use `dev/docker/Dockerfile`.
+
+## Test
+
+Run all tests on Linux:
+
+```sh
+make test
+```
+
+On macOS, `make test` fails in `cmd/auth`. See [macOS](#macos).
+
+The CI workflow `.github/workflows/go.yml` also runs `go mod tidy -diff`.
+Run it before you push when you change dependencies.
+
+### macOS
+
+rdpgw-auth does not build on macOS. The macOS PAM headers do not have all the constants that the PAM library uses.
+Build and test rdpgw only, and test rdpgw-auth in a Linux container (see below).
+
+On macOS, three tests in `cmd/rdpgw/web` fail with `bind: invalid argument`.
+The cause is the temporary directory path: it is too long for a Unix socket.
+Set a short `TMPDIR`:
+
+```sh
+go build -o bin/rdpgw ./cmd/rdpgw
+TMPDIR=/tmp go test ./cmd/rdpgw/...
+```
+
+### Test in a Linux container
+
+To run all tests with Linux PAM, run them in a container:
+
+```sh
+podman run --rm -v "$PWD":/src:ro -w /src docker.io/library/golang:1.27 \
+  sh -c 'apt-get update && apt-get install -y libpam0g-dev && go test ./...'
+```
+
+## Test with the development stacks
+
+The directory `dev/docker` has compose files that start rdpgw with an RDP host (xrdp) and, for OpenID Connect, with Keycloak as the identity provider (IdP).
+
+| File | Contents |
+|---|---|
+| `docker-compose.yml` | rdpgw, Keycloak and xrdp, OpenID Connect authentication |
+| `docker-compose-arm64.yml` | The same stack for arm64 |
+| `docker-compose-local.yml` | rdpgw and xrdp, `local` (PAM) authentication |
+
+- `dev/docker/Dockerfile` clones rdpgw from GitHub at `RDPGW_REF` (default `master`). It does not build your local checkout.
+  To test a commit that is on GitHub, set the build argument `RDPGW_REF` to that commit.
+- The `local` (PAM) stack does not work at this time. The rdpgw image has no `admin` user.
+
+To start the OpenID Connect stack:
+
+1. Add this line to `/etc/hosts`. The redirect from rdpgw to Keycloak uses the host name `keycloak`.
+
+    ```text
+    127.0.0.1 keycloak
+    ```
+
+2. Start the stack:
+
+    ```sh
+    cd dev/docker
+    podman compose -f docker-compose.yml up --build
+    ```
+
+3. Open `https://localhost:9443/connect` in a browser. Sign in as `admin` with the password `admin`.
+4. Open the RDP file that the browser downloads with a client.
+
+The stack uses a self-signed certificate. Your browser shows a certificate warning.
+Windows clients do not accept the self-signed certificate. To test with a Windows client, use a certificate that Windows trusts.
+
+## Change the documentation
+
+- Change the documentation in the same pull request as the code. If a key, a default, a flag or a log message changes, change the page that tells about it.
+- Read the [documentation style guide](docs/STYLE.md). It gives the page types, the terms and the commands that check the pages.
+- `go generate` makes the configuration reference (`docs/configuration.md`). Do not edit that file. Change the comment on the configuration struct, then run `go generate ./...` and commit the result.
+- If a change has an effect on users who upgrade, add a section to [UPGRADING.md](UPGRADING.md) and an entry under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+
+## Commit messages
+
+- Write the subject in the imperative, for example "Check the destination policy when the connection opens". Do not end it with a period. Do not use a prefix such as `fix:`.
+- In the body, tell why the change is necessary. The diff shows what changed.
+- Write one logical change in each commit.
+
+## Pull requests
+
+- Open the pull request against `master`.
+- Complete the checklist in the pull request template.
+- Make sure that the CI checks pass. The STE lint check is advisory.

@@ -1,47 +1,153 @@
 # Changelog
 
-All user-visible changes to rdpgw will be documented in this file.
+All user-visible changes to rdpgw are in this file.
+The release notes on GitHub have more detail.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor release.
 
 ## [Unreleased]
 
 ### Changed
 
-- The dev container image no longer ships a baked-in TLS key/cert.
-  The runtime image carries `openssl` and the entrypoint generates an
-  ephemeral self-signed cert at first start if none is mounted at the
-  configured path; each container instance gets its own key. The
-  entrypoint also runs entirely as UID 1001 (no more `USER 0`).
-- rdpgw refuses to start when any of `Server.SessionKey`,
-  `Server.SessionEncryptionKey`, `Security.PAATokenSigningKey`,
-  `Security.PAATokenEncryptionKey`, `Security.UserTokenSigningKey`,
-  `Security.UserTokenEncryptionKey`, or `Security.QueryTokenSigningKey`
-  matches a published placeholder value from `README.md` / the dev
-  compose files. See [UPGRADING.md](UPGRADING.md) for the full list.
-- `rdpgw-auth` now creates its socket with mode `0660` and accepts only
-  connections whose peer UID is on an allow-list (default: the daemon's
-  own UID). Operators running rdpgw and rdpgw-auth as different users
-  must list the gateway's UID via `--allow-uid` or share a group via
-  `--allow-gid`. See [UPGRADING.md](UPGRADING.md).
-- `X-Forwarded-For` is now honored only when the request arrives from
-  a `Server.TrustedProxies` CIDR. The default `Server.TrustedProxies`
-  is empty, so by default the request's `RemoteAddr` (host portion) is
-  the source of `AttrClientIp`. See [UPGRADING.md](UPGRADING.md) if
-  your deployment relies on a fronting proxy stamping XFF.
-- `server.hostselection: any` now refuses destinations that resolve to
-  loopback, RFC1918, link-local, IPv6 ULA, unspecified, or multicast
-  addresses, and only forwards to ports in `Server.AllowedDestinationPorts`
-  (default `[3389]`). Operators that need the old behavior can opt back in
-  with `Server.AllowPrivateDestinations: true` and an extended port list.
-  See [UPGRADING.md](UPGRADING.md) for migration notes. The other
-  host-selection modes (`roundrobin`, `signed`, `unsigned`) already used
-  the operator-curated `Server.Hosts` list and are unaffected.
+- The documentation is now a site with tutorials, how-to guides, reference and explanation pages.
+  The configuration reference (`docs/configuration.md`) is generated from the code.
+- The NTLM documentation says that Microsoft deprecated NTLM. rdpgw keeps NTLM for clients that cannot use Kerberos.
+
+## [3.1.5] - 2026-12-14
+
+### Fixed
+
+- Clients that use the legacy HTTP transport can connect when `openid` or `header` is the only authentication method.
+  With `Caps.TokenAuth`, the two requests of a session match when they have no user name and the same client IP address. (#236)
+
+### Changed
+
+- `coreos/go-oidc` v3.22.0, `google.golang.org/grpc` v1.83.1 and `go-jose/v4` v4.1.8. go-jose v3 is no longer a dependency. (#237)
+
+## [3.1.4] - 2026-12-14
+
+### Security
+
+- With `Server.SessionStore: file`, a request without a session does not make a session file.
+  rdpgw keeps the files in `rdpgw-sessions` in the temporary directory and removes files older than the session lifetime.
+  See GHSA-c6wr-8gpj-866f. (#235)
+
+### Fixed
+
+- An environment variable for a text option can contain spaces again, for example `RDPGW_CLIENT__USERNAME_TEMPLATE="{{ username }}"`.
+  Only list options split a value at spaces. (#234)
+- rdpgw does not start with `openid` and `header` together. Before, the gateway endpoint refused all clients with this combination. (#234)
+
+## [3.1.3] - 2026-12-14
+
+### Security
+
+- rdpgw does not start when `header` is the only gateway method in `Server.Authentication` and `Caps.TokenAuth` is false.
+  See GHSA-2f6p-q4c6-g9r2. (#233)
+- `HostSelection: any` applies the destination policy to each address that rdpgw connects to, after name resolution.
+  The policy also refuses the shared address space `100.64.0.0/10`, and addresses in the NAT64 prefix `64:ff9b::/96` that contain a non-public IPv4 address.
+  See GHSA-cffx-4qf7-56jj. (#233)
+
+### Changed
+
+- rdpgw accepts the session cookie for 120 seconds, the same as its lifetime.
+  The cookie has the `Secure`, `HttpOnly` and `SameSite=Lax` attributes. (#233)
+- rdpgw starts a new session when it cannot read the session cookie. (#233)
+- With `Server.TrustedProxies`, the client address is the last address in `X-Forwarded-For` that is not a trusted proxy.
+  rdpgw reads all `X-Forwarded-For` headers of a request. (#233)
+- Configuration names are not case sensitive.
+  rdpgw does not start when a value has the wrong type, or when one source sets a key under two spellings, for example `Tls` and `tls`. (#233)
+- rdpgw refuses two more key values from published examples. (#233)
+
+## [3.1.2] - 2026-12-14
+
+### Security
+
+- `HostSelection: any` checks the destination again when the client opens the connection, also with `Caps.TokenAuth: false`.
+  Before, rdpgw checked private, loopback and link-local destinations and `Server.AllowedDestinationPorts` only when it made the RDP file.
+  See GHSA-3f3j-6jg7-3c43. (#231)
+  If you connect to private hosts on purpose with `Caps.TokenAuth: false`, read [UPGRADING.md](UPGRADING.md).
+
+## [3.1.1] - 2026-12-13
+
+### Security
+
+- A malformed NTLM message could stop rdpgw-auth before it checked credentials. go-ntlm now refuses such messages, and rdpgw-auth recovers from a panic in a request. See GHSA-q54q-gfx3-7fm6. (#228)
+
+### Fixed
+
+- Dual-stack clients: a client that got its token over IPv4 and connected over IPv6 (or the opposite) was refused when `Security.VerifyClientIp` was on.
+  Set `Server.GatewayAddressIPv4` and `Server.GatewayAddressIPv6` to keep each client on one address family. (#180, #215)
 
 ### Added
 
-- `rdpgw-auth --allow-uid` and `--allow-gid` flags (repeatable).
-- `Server.TrustedProxies` (`[]string`, CIDR, default empty).
-- `Server.AllowedDestinationPorts` (`[]int`, default `[3389]`).
-- `Server.AllowPrivateDestinations` (`bool`, default `false`).
+- The container image is also published to `ghcr.io/bolkedebruin/rdpgw`. (#225)
+
+## [3.1.0] - 2026-12-13
+
+### Changed
+
+- The Windows App (iOS, Android, macOS) is offered NTLM. It usually selects NTLM over Basic, so its users must be in `rdpgw-auth.yaml`. (#224)
+- `github.com/m7913d/go-ntlm` is replaced by the `rdpgw` branch of `github.com/bolkedebruin/go-ntlm`.
+
+### Fixed
+
+- NTLM with the Windows App, and with Windows clients that have KB5135557. (#145, #224)
+- NTLM passwords with characters above U+00FF. (#224)
+- Requests are routed on the exact `Authorization` scheme. After a failed sign-in, the gateway offers the same methods as in its first `401`. (#224)
+- KDC proxy: a panic with one KDC, stalled TCP replies, and a wrong length prefix on UDP replies. (#216)
+
+### Security
+
+- The KDC proxy forwards requests only for the default realm and the realms in `krb5.conf`. (#216)
+
+## [3.0.0] - 2026-11-06
+
+This is a security-hardening release. A 2.x configuration can need changes before 3.0 starts. Read [UPGRADING.md](UPGRADING.md).
+
+### Changed
+
+- rdpgw does not start when a session key or token key is a placeholder value from the README or the dev compose files. (#191)
+- Header authentication requires `Header.TrustedProxies`. Requests from outside those CIDRs get `401`. (#184)
+- `X-Forwarded-For` is used only when the request comes from a `Server.TrustedProxies` CIDR. The default list is empty. (#189)
+- `Server.HostSelection: any` refuses private destinations and ports other than those in `Server.AllowedDestinationPorts` (default `[3389]`). (#188)
+- The rdpgw-auth socket has mode `0660` and accepts only its own UID by default. (#190)
+- RDP files downloaded before the upgrade stop working, because the gateway access token has a new format. (#187)
+- OpenID Connect sign-ins without a user name claim are refused. Before, they continued with an empty user name. (#197)
+- The container image runs as UID 1001 and does not contain a TLS key. The entrypoint makes a self-signed certificate at first start when none is mounted. (#191)
+- Building from source requires Go 1.26. The container images build with Go 1.27. (#212)
+- Pushes to master publish the `latest` image tag. The `master` tag is no longer updated.
+
+### Added
+
+- A web interface to select a server and download its RDP file, with templates you can change.
+- `OpenId.UsernameClaim` selects the ID token claim for the user name. (#197)
+- `Client.RdpOverridableKeys` lets `/connect` accept selected RDP settings from the URL. (#182)
+- `Server.BindAddress` sets the address to listen on. (#196)
+- `Server.TrustedProxies`, `Server.AllowedDestinationPorts` and `Server.AllowPrivateDestinations`.
+- `rdpgw-auth --allow-uid` and `--allow-gid` (repeatable).
+- `RDG_OUT` falls back to the legacy transport when the WebSocket upgrade fails. (#172)
+
+### Fixed
+
+- `rdpgw --help` exits without a panic, and an invalid flag exits with code 1.
+- The web interface sends the user to sign in again when the session expired.
+
+### Security
+
+- Only the session that opened a cached tunnel can use it again. (#185)
+- Control characters are removed from strings written to RDP files. (#183)
+- rdpgw closes the connection to the RDP host when the channel ends. (#214)
+- Malformed packets, concurrent connection tracking and short `Authorization` headers no longer crash the gateway. (#186)
+- The gateway access token is smaller, does not contain the IdP access token, and has its own audience. (#187)
+
+[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.1.5...HEAD
+[3.1.5]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.5
+[3.1.4]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.4
+[3.1.3]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.3
+[3.1.2]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.2
+[3.1.1]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.1
+[3.1.0]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.0
+[3.0.0]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.0.0

@@ -1,0 +1,211 @@
+name: Docs
+
+# Checks the documentation on every pull request and push to master:
+# Markdown lint, local links, the MkDocs site build, and the generated
+# configuration reference. A weekly run checks external links.
+# STE lint is advisory and never fails the workflow.
+#
+# Site deploy to GitHub Pages runs only on push to master and only when the
+# repository variable DOCS_DEPLOY is "true" (Settings > Secrets and variables
+# > Actions > Variables). Set Settings > Pages > Source to "GitHub Actions"
+# first.
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - "examples/**"
+      - "cmd/**"
+      - "go.mod"
+      - "tools/**"
+      - "lychee.toml"
+      - ".markdownlint-cli2.yaml"
+      - ".github/workflows/docs.yml"
+  push:
+    branches: [master]
+    paths:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - "examples/**"
+      - "cmd/**"
+      - "go.mod"
+      - "tools/**"
+      - "lychee.toml"
+      - ".markdownlint-cli2.yaml"
+      - ".github/workflows/docs.yml"
+  schedule:
+    # Mondays 05:17 UTC: external link check only.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Material for MkDocs prints an end-of-life notice. It is not a build problem.
+  NO_MKDOCS_2_WARNING: "1"
+  # ste-lint.py from https://github.com/danyuchn/asd-ste100-skill (MIT).
+  # Update both values together and check the new script before you do.
+  STE_LINT_COMMIT: c5026c9e262e62bf8c500a46a195a92b2469765f
+  STE_LINT_SHA256: 2a599c6b42e1d4daa85aaf189a4c51d375a6dc18b9c3d94558db80d9c11ee673
+
+jobs:
+  markdownlint:
+    name: Markdown lint
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          config: .markdownlint-cli2.yaml
+          globs: "**/*.md"
+
+  links:
+    name: Links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Pull requests and pushes check local files and anchors only, so that a
+      # slow or flaky external site does not block a merge.
+      - name: Check local links
+        if: github.event_name != 'schedule'
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --config lychee.toml --offline --no-progress './**/*.md'
+          fail: true
+      - name: Restore link cache
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .lycheecache
+          key: lychee-${{ github.run_id }}
+          restore-keys: lychee-
+      - name: Check external links
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --config lychee.toml --cache --max-cache-age 1d --no-progress './**/*.md'
+          fail: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  site:
+    name: Site build
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+      - name: Install MkDocs
+        run: pip install -r docs/requirements.txt
+      - name: Build (strict)
+        run: mkdocs build --strict --site-dir site
+      - name: Upload Pages artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.DOCS_DEPLOY == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  generated:
+    name: Generated docs up to date
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # cmd/auth uses cgo with PAM. go generate ./... loads that package too.
+      - name: Install PAM headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpam0g-dev
+      - name: Run go generate
+        run: go generate ./...
+      - name: Check for changes
+        run: |
+          if ! git diff --exit-code; then
+            echo "::error::Generated files are out of date. Run 'go generate ./...' and commit the result."
+            exit 1
+          fi
+          untracked="$(git ls-files --others --exclude-standard)"
+          if [ -n "$untracked" ]; then
+            echo "::error::go generate made new files. Commit them: $untracked"
+            exit 1
+          fi
+
+  ste:
+    name: STE lint (advisory)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download ste-lint.py
+        run: |
+          mkdir -p "$RUNNER_TEMP/ste"
+          curl -fsSL -o "$RUNNER_TEMP/ste/ste-lint.py" \
+            "https://raw.githubusercontent.com/danyuchn/asd-ste100-skill/${STE_LINT_COMMIT}/scripts/ste-lint.py"
+          echo "${STE_LINT_SHA256}  $RUNNER_TEMP/ste/ste-lint.py" | sha256sum -c -
+      - name: Run ste-lint.py
+        run: |
+          files=()
+          for f in docs/*.md README.md SECURITY.md; do
+            if [ -f "$f" ]; then files+=("$f"); fi
+          done
+          # Advisory: print findings, write them to the job summary, do not fail.
+          set +e
+          python3 -I "$RUNNER_TEMP/ste/ste-lint.py" "${files[@]}" | tee "$RUNNER_TEMP/ste.txt"
+          status=${PIPESTATUS[0]}
+          {
+            echo "## STE lint (advisory)"
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/ste.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::ste-lint.py found STE findings. See docs/STYLE.md. This check does not block the merge."
+          fi
+          exit 0
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: [site, links, markdownlint]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.DOCS_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

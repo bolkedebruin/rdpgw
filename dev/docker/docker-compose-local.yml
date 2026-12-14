@@ -1,3 +1,7 @@
+# Local (PAM) authentication test stack.
+# Known issue: the rdpgw image has only the user "rdpgw" and rdpgw-auth
+# runs as UID 1001, so PAM cannot verify the xrdp users (admin/admin) and
+# sign-in at the gateway fails. See docs/pam-authentication.md.
 version: '3.4'
 
 services:
@@ -20,8 +24,6 @@ services:
     ports:
       - 9443:9443
     restart: on-failure
-    volumes:
-      - ${PWD}/xrdp_users.txt:/root/createusers.txt
     environment:
       RDPGW_SERVER__SESSION_STORE: file
       RDPGW_SERVER__CERT_FILE: /opt/rdpgw/server.pem
@@ -29,11 +31,5 @@ services:
       RDPGW_SERVER__GATEWAY_ADDRESS: localhost:9443
       RDPGW_SERVER__PORT: 9443
       RDPGW_SERVER__HOSTS: xrdp:3389
-      RDPGW_SERVER__ROUND_ROBIN: "false"
       RDPGW_SERVER__AUTHENTICATION: local
       RDPGW_CAPS__TOKEN_AUTH: "false"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9443/"]
-      interval: 10s
-      timeout: 10s
-      retries: 10

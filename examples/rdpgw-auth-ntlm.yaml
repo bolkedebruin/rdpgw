@@ -1,0 +1,10 @@
+# Users for NTLM authentication, read by rdpgw-auth (not by rdpgw).
+# Start rdpgw-auth with: rdpgw-auth -c rdpgw-auth-ntlm.yaml
+# rdpgw-auth keeps these passwords in plain text. Only the user that runs
+# rdpgw-auth must be able to read this file (chmod 600).
+# Guide: docs/ntlm-authentication.md
+Users:
+  - Username: alice
+    Password: REPLACE-ME-password-for-alice
+  - Username: bob
+    Password: REPLACE-ME-password-for-bob

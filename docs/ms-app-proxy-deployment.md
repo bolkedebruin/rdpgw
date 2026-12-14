@@ -1,258 +1,186 @@
-# Microsoft Azure Application Proxy Deployment Guide
+# Deploy rdpgw behind Microsoft Entra application proxy
 
-This guide provides step-by-step instructions for deploying RDPGW behind Microsoft Azure Application Proxy with Conditional Access Policy enforcement.
+Microsoft Entra application proxy (formerly Azure AD Application Proxy) publishes an internal web application on the internet.
+It signs in the users with Microsoft Entra ID and applies Conditional Access before the request reaches the application.
 
-## Architecture Overview
+This guide uses application proxy with rdpgw [header authentication](header-authentication.md):
 
-```
-Internet → Azure AD (Auth + CAP) → App Proxy → RDPGW (Internal) → RDP Hosts
-```
+- One application proxy app signs in the user and sends the user name to rdpgw in a header. rdpgw sends an RDP file.
+- A second application proxy app sends the RDP traffic to rdpgw without a sign-in. The gateway token in the RDP file protects it.
 
-**Authentication Flow:**
-- **Web requests** (`/connect`): Full Azure AD authentication with headers
-- **RDP protocol** (`/remoteDesktopGateway/`): Passthrough with token validation
+Use this setup when you want Conditional Access and Entra ID multi-factor authentication for the RDP file download, without a public IP address for rdpgw.
+The client must read the gateway token from the RDP file, for example the Windows Remote Desktop client (mstsc) or the Windows App.
 
 ## Prerequisites
 
-- Azure AD Premium P1/P2 (for Conditional Access)
-- Azure AD Application Proxy connector installed
-- RDPGW deployed internally
-- Network connectivity from connector to RDPGW
+- A Microsoft Entra ID P1 or P2 license. Application proxy and Conditional Access need it.
+- At least two application proxy connectors in one connector group. All connectors must be version 1.5.612.0 or later, for WebSocket.
+- Network access from the connectors to rdpgw.
+- A network or firewall rule that lets only the connectors reach rdpgw.
+- Two external URLs. This guide uses:
+    - `https://rdpgw-web.example.com/` for the sign-in and the RDP file download.
+    - `https://gateway.example.com/remoteDesktopGateway/` for the RDP traffic.
 
-## Step 1: Azure AD App Registration
+## Authentication flow
 
-```powershell
-# Create app registration
-$app = New-AzADApplication -DisplayName "RDPGW-AppProxy" `
-    -HomePage "https://rdpgw.yourdomain.com" `
-    -IdentifierUris "https://rdpgw.yourdomain.com"
+1. The user opens `https://rdpgw-web.example.com/` in a web browser.
+2. Application proxy signs in the user with Entra ID and applies Conditional Access.
+3. A connector sends the request to rdpgw. The request contains the user header and `X-Forwarded-For`.
+4. rdpgw makes sure that the request comes from a connector address in `Header.TrustedProxies`. Then it reads the user name from the header.
+5. rdpgw sends an RDP file. The file contains a gateway token that is valid for 5 minutes, and the gateway name `gateway.example.com`.
+6. The client connects to `https://gateway.example.com/remoteDesktopGateway/`. Application proxy sends the request to rdpgw without a sign-in (passthrough).
+7. rdpgw verifies the token and connects the client to the RDP host.
 
-# Note the Application ID
-Write-Host "Application ID: $($app.ApplicationId)"
-```
+## Publish the web application
 
-## Step 2: Configure Application Proxy
+1. In the Microsoft Entra admin center, add an on-premises application with application proxy.
+2. Use these values:
 
-### Portal Configuration
+    | Setting | Value |
+    |---|---|
+    | Internal URL | `http://rdpgw.internal.example.com:8080/` |
+    | External URL | `https://rdpgw-web.example.com/` |
+    | Pre Authentication | Microsoft Entra ID |
+    | Connector group | The group that can reach rdpgw |
 
-1. **Navigate to**: Azure AD → Enterprise Applications → New Application
-2. **Select**: On-premises application
-3. **Configure**:
-   - **Name**: RDPGW
-   - **Internal URL**: `http://rdpgw-server:80`
-   - **External URL**: `https://rdpgw.yourdomain.com`
-   - **Pre-authentication**: Azure Active Directory
-   - **Connector Group**: Select appropriate connector
+3. Set the single sign-on method to header-based.
+4. Add a header for the user name, for example `X-RDPGW-User`, with the attribute `user.userprincipalname`.
+    You select the header names. Use the same name in `Header.UserHeader`.
+5. Assign the users or groups that can download RDP files.
+6. Create a Conditional Access policy for this application, for example to require multi-factor authentication.
 
-### Advanced Configuration
+## Publish the gateway application
 
-```json
-{
-  "application": {
-    "name": "RDPGW",
-    "internalUrl": "http://rdpgw-server",
-    "externalUrl": "https://rdpgw.yourdomain.com",
-    "preAuthentication": "aadPreAuthentication",
-    "externalAuthenticationType": "aadPreAuthentication",
-    "applicationProxyUrlSettings": {
-      "externalUrl": "https://rdpgw.yourdomain.com",
-      "internalUrl": "http://rdpgw-server",
-      "isTranslateHostHeaderEnabled": true,
-      "isTranslateLinksInBodyEnabled": false,
-      "isOnPremPublishingEnabled": true
-    }
-  }
-}
-```
+1. Add a second on-premises application with application proxy.
+2. Use these values:
 
-## Step 3: Configure Passthrough for RDP Endpoint
+    | Setting | Value |
+    |---|---|
+    | Internal URL | `http://rdpgw.internal.example.com:8080/remoteDesktopGateway/` |
+    | External URL | `https://gateway.example.com/remoteDesktopGateway/` |
+    | Pre Authentication | Passthrough |
+    | Connector group | The same group |
 
-**Critical**: Configure App Proxy to bypass authentication for RDP connections:
+3. Do not set single sign-on for this application.
 
-### PowerShell Configuration
+Application proxy has no setting to turn off pre-authentication for one path of an application.
+For this reason, the gateway path is a separate application.
+Conditional Access does not apply to a passthrough application. The gateway token protects this path.
 
-```powershell
-# Get the application
-$app = Get-AzADApplication -DisplayName "RDPGW-AppProxy"
+## Configure rdpgw
 
-# Configure passthrough paths (if available via API)
-# Note: This may need to be configured via Support ticket
-$passthroughPaths = @("/remoteDesktopGateway/*")
-```
+1. Make a configuration from [examples/rdpgw-header.yaml](https://github.com/bolkedebruin/rdpgw/blob/master/examples/rdpgw-header.yaml):
 
-### Support Request
+    ```yaml
+    Server:
+      Authentication:
+        - header
+      GatewayAddress: gateway.example.com
+      Tls: disable
+      Port: 8080
+      Hosts:
+        - rdp-host.internal.example.com:3389
+      TrustedProxies:
+        - 10.1.2.0/28
+      SessionKey: REPLACE-ME-openssl-rand-hex-16
+      SessionEncryptionKey: REPLACE-ME-openssl-rand-hex-16
+    Header:
+      UserHeader: X-RDPGW-User
+      TrustedProxies:
+        - 10.1.2.0/28
+    Security:
+      PAATokenSigningKey: REPLACE-ME-openssl-rand-hex-16
+    Client:
+      SplitUserDomain: true
+    ```
 
-If passthrough configuration isn't available in portal:
+2. Set [`Header.TrustedProxies`](configuration.md#headertrustedproxies) and [`Server.TrustedProxies`](configuration.md#servertrustedproxies) to the addresses of the connectors.
+    Each connector connects from its own IP address.
+3. Set [`Header.UserHeader`](configuration.md#headeruserheader) to the header name from [Publish the web application](#publish-the-web-application).
+4. Set [`Server.GatewayAddress`](configuration.md#servergatewayaddress) to the host name of the gateway application, `gateway.example.com`.
+5. Set each key to a different random value of exactly 32 characters. To make a value, run `openssl rand -hex 16`.
+6. Optional: with [`Client.SplitUserDomain`](configuration.md#clientsplituserdomain), rdpgw writes `alice` as the user and `example.com` as the domain in the RDP file.
+    Without it, rdpgw writes `alice@example.com` as the user.
+7. Start rdpgw. To run it in a container, mount the configuration at `/opt/rdpgw/rdpgw.yaml`:
 
-1. **Open Azure Support Ticket**
-2. **Request**: Passthrough configuration for `/remoteDesktopGateway/*` path
-3. **Provide**: Application ID and external URL
-4. **Reason**: RDP client compatibility requirements
+    ```bash
+    podman run -d --name rdpgw -p 8080:8080 \
+      -v "$PWD/rdpgw.yaml:/opt/rdpgw/rdpgw.yaml:ro" \
+      docker.io/bolkedebruin/rdpgw:latest
+    ```
 
-## Step 4: RDPGW Configuration
+The connectors send `X-Forwarded-For` with the public IP address of the client.
+With `Server.TrustedProxies`, rdpgw uses this address for [`Security.VerifyClientIp`](configuration.md#securityverifyclientip).
 
-### Complete Configuration File
+## Verify
 
-```yaml
-# rdpgw.yaml
-Server:
-  Authentication:
-    - header
-  Tls: disable
-  GatewayAddress: https://rdpgw.yourdomain.com
-  Port: 80
-  Hosts:
-    - server1.internal.domain:3389
-    - server2.internal.domain:3389
-    - "{{ preferred_username }}-desktop:3389"  # Dynamic host mapping
+1. From a host that is not a connector, send a request directly to rdpgw:
 
-Header:
-  UserHeader: "X-MS-CLIENT-PRINCIPAL-NAME"
-  UserIdHeader: "X-MS-CLIENT-PRINCIPAL-ID"
-  EmailHeader: "X-MS-CLIENT-PRINCIPAL-EMAIL"
+    ```bash
+    curl -i -H "X-RDPGW-User: alice@example.com" http://rdpgw.internal.example.com:8080/connect
+    ```
 
-Security:
-  VerifyClientIp: false
-  PAATokenSigningKey: "your-32-character-signing-key-here"
-  PAATokenEncryptionKey: "your-32-character-encryption-key"
+    rdpgw must answer `401 Unauthorized` with the text `Untrusted upstream`.
+2. Open `https://rdpgw-web.example.com/` in a web browser.
+    Entra ID asks you to sign in. After the sign-in, the browser shows the rdpgw web page with the host list.
+3. Select a host and open the RDP file within 5 minutes.
+    The client connects without a second sign-in at the gateway. The rdpgw log shows these lines:
 
-Caps:
-  TokenAuth: true
-  IdleTimeout: 60
+    ```text
+    Establishing connection to RDP server: rdp-host.internal.example.com:3389
+    Connection established
+    ```
 
-Client:
-  UsernameTemplate: "{{ username }}\x1f{{ token }}"
-```
+4. In the Entra ID sign-in logs, make sure that Conditional Access applied to the web application.
 
-### Docker Deployment
+## Troubleshoot
 
-```yaml
-# docker-compose.yml
-services:
-  rdpgw:
-    image: bolkedebruin/rdpgw:latest
-    ports:
-      - "80:443"
-    volumes:
-      - ./rdpgw.yaml:/app/rdpgw.yaml:ro
-    environment:
-      - RDPGW_SERVER__TLS=disable
-      - RDPGW_SERVER__PORT=443
-    networks:
-      - internal
+For more entries and for the data to collect, see [troubleshooting](troubleshooting.md).
 
-networks:
-  internal:
-    driver: bridge
-```
+### `Untrusted upstream`
 
-## Step 5: Conditional Access Policy
+The request came from an address that is not in `Header.TrustedProxies`.
+The rdpgw log shows `header auth: rejecting request from untrusted remote` and the address.
+Add the connector address to `Header.TrustedProxies`.
 
-### Create CAP for RDPGW
+### `No authenticated user from proxy`
 
-```powershell
-# PowerShell example (simplified)
-$conditions = @{
-    "applications" = @{
-        "includeApplications" = @($app.ApplicationId)
-    }
-    "users" = @{
-        "includeGroups" = @("rdp-users-group-id")
-    }
-    "locations" = @{
-        "includeLocations" = @("AllTrusted")
-    }
-}
+The connector did not send the user header.
 
-$grantControls = @{
-    "operator" = "OR"
-    "builtInControls" = @("mfa", "compliantDevice")
-}
-```
+1. Make sure that the web application uses Microsoft Entra ID pre-authentication. Header-based single sign-on needs it.
+2. Make sure that the header name in application proxy and in `Header.UserHeader` is the same.
 
-### Portal Configuration
+### The RDP client asks for gateway credentials
 
-1. **Navigate to**: Azure AD → Security → Conditional Access
-2. **Create Policy**:
-   - **Name**: RDPGW Access Control
-   - **Users**: Select appropriate groups
-   - **Cloud apps**: Select RDPGW application
-   - **Conditions**: Configure as needed (device, location, etc.)
-   - **Grant**: Require MFA + Compliant Device
-   - **Session**: Configure session lifetime
+The client reached a sign-in page instead of rdpgw.
+Make sure that the gateway application uses passthrough pre-authentication, and that `Server.GatewayAddress` is its host name.
 
-## Step 6: Testing
+### `Current client ip address ... does not match token client ip ...`
 
-### Test Web Authentication
+Make sure that `Server.TrustedProxies` contains all connector addresses.
+If the error continues, set `Security.VerifyClientIp: false`. Then the token is valid from every address for 5 minutes.
 
-```bash
-# Test /connect endpoint
-curl -v https://rdpgw.yourdomain.com/connect
-# Should redirect to Azure AD login
-```
+### The connection stops after some minutes
 
-### Test RDP Connection
+Test long sessions through application proxy. Application proxy has a backend timeout of 85 seconds (Default) or 180 seconds (Long).
+Set the backend timeout of the gateway application to Long.
 
-1. **Access web interface**: `https://rdpgw.yourdomain.com/connect`
-2. **Authenticate**: Complete Azure AD login + MFA
-3. **Download RDP file**: Should contain token-based credentials
-4. **Connect via RDP client**: Should work without additional authentication
+## Security notes
 
-### Verify Headers
+- rdpgw trusts the user header from every connector address. Let only the connectors reach rdpgw.
+- Microsoft recommends that you restrict a header-based application to traffic from the connectors.
+    Microsoft does not document if a connector removes a header with the same name that the client sends.
+    Use a header name that only application proxy sets, and test that a header from the client does not reach rdpgw.
+- Conditional Access applies only to the web application. The gateway application is passthrough.
+    The gateway token (5 minutes, bound to the client IP address with `Security.VerifyClientIp`) protects the RDP traffic.
+- With `Tls: disable`, the traffic between the connectors and rdpgw is not encrypted. Use a trusted network, or give rdpgw a certificate and use `https` in the internal URLs.
 
-Check that App Proxy forwards correct headers:
+For the full trust model, see the [security model](security-model.md).
 
-```bash
-# From internal network, test RDPGW directly
-curl -H "X-MS-CLIENT-PRINCIPAL-NAME: user@domain.com" \
-     http://rdpgw-server/connect
-```
+## Related pages
 
-## Troubleshooting
-
-### Common Issues
-
-1. **RDP Client Won't Connect**:
-   - Verify passthrough configuration for `/remoteDesktopGateway/*`
-   - Check token generation in downloaded RDP file
-   - Ensure `TokenAuth: true` in configuration
-
-2. **Authentication Loop**:
-   - Verify header configuration matches App Proxy headers
-   - Check `VerifyClientIp: false` setting
-   - Validate App Proxy connector connectivity
-
-3. **CAP Not Enforced**:
-   - Verify policy targets correct application
-   - Check user/group assignments
-   - Review conditional access logs
-
-### Debug Commands
-
-```bash
-# Check RDPGW logs
-docker logs rdpgw-container
-
-# Test internal connectivity
-curl -H "X-MS-CLIENT-PRINCIPAL-NAME: test@domain.com" \
-     http://rdpgw-internal/connect
-
-# Verify token generation
-curl -v https://rdpgw.yourdomain.com/connect
-```
-
-### Azure AD Logs
-
-Monitor these logs for authentication issues:
-
-- **Sign-ins**: User authentication events
-- **Conditional Access**: Policy evaluation results
-- **Application Proxy**: Connector and application events
-
-## Security Considerations
-
-- **Network Isolation**: Deploy RDPGW in private network
-- **Connector Security**: Ensure App Proxy connector is secured
-- **Token Validation**: Monitor for token replay attacks
-- **Audit Logging**: Enable comprehensive logging for compliance
-- **Certificate Management**: Ensure proper TLS certificate chain
+- [Header authentication](header-authentication.md)
+- [Reverse proxy](reverse-proxy.md)
+- Microsoft: [Header-based single sign-on with application proxy](https://learn.microsoft.com/en-us/entra/identity/app-proxy/application-proxy-configure-single-sign-on-with-headers)
+- Microsoft: [Add an on-premises application for remote access through application proxy](https://learn.microsoft.com/en-us/entra/identity/app-proxy/application-proxy-add-on-premises-application)
+- Microsoft: [High availability and load balancing of connectors](https://learn.microsoft.com/en-us/entra/identity/app-proxy/application-proxy-high-availability-load-balancing), the source for `X-Forwarded-For` and connector IP addresses

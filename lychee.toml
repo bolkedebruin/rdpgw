@@ -1,0 +1,44 @@
+# lychee link checker configuration. https://lychee.cli.rs/
+# Pull requests run lychee with --offline (local files only).
+# A weekly scheduled job checks external links (.github/workflows/docs.yml).
+
+# Check "#anchor" parts of links to local Markdown files.
+include_fragments = "anchor-only"
+
+# Treat these status codes as success. 429 is rate limiting, not a broken link.
+accept = ["200..=299", "403", "429"]
+
+max_retries = 3
+retry_wait_time = 5
+timeout = 30
+max_concurrency = 8
+
+# Do not check mail addresses.
+include_mail = false
+
+exclude = [
+  # Placeholders and example hosts in configuration samples.
+  '^https?://localhost',
+  '^https?://127\.0\.0\.1',
+  '^https?://0\.0\.0\.0',
+  '^https?://\[::1\]',
+  '^https?://(www\.)?example\.(com|org|net)',
+  '^https?://[^/]*\.example\.(com|org|net)',
+  '^https?://[^/]*\.(local|lan|internal|corp|test)(:\d+)?(/|$)',
+  '^https?://[^/]*<',
+  '%3C',
+  '^https?://(yourserver|your-gateway|gateway|rdpgw|keycloak|idp|proxy)(:\d+)?(/|$)',
+  # Pages that refuse automated clients or need a sign-in.
+  '^https://portal\.azure\.com',
+  '^https://entra\.microsoft\.com',
+  '^https://console\.cloud\.google\.com',
+  '^https://www\.linkedin\.com',
+  # Edit links that the site build makes.
+  '^https://github\.com/bolkedebruin/rdpgw/edit/',
+]
+
+exclude_path = [
+  "site",
+  "node_modules",
+  "vendor",
+]

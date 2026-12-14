@@ -1,0 +1,41 @@
+# rdpgw with header authentication behind an authenticating reverse proxy.
+# The proxy signs in the user and sends the user name in an HTTP header.
+# rdpgw accepts that header only from the addresses in
+# Header.TrustedProxies. Clients must not be able to reach rdpgw without
+# the proxy.
+# Guide: docs/header-authentication.md
+# Proxy settings: docs/reverse-proxy.md
+# All keys: docs/configuration.md
+#
+# Replace every value that starts with REPLACE-ME.
+# A key that is not exactly 32 characters long is replaced with a random
+# key at start. Generate each key with: openssl rand -hex 16
+Server:
+  Authentication:
+    - header
+  # The public host name of the proxy in front of the gateway.
+  GatewayAddress: gateway.example.com
+  # The proxy terminates TLS and sends plain HTTP to this port.
+  Tls: disable
+  Port: 8080
+  # The RDP hosts that users can connect to.
+  Hosts:
+    - rdp-host.example.com:3389
+  # The proxy addresses. rdpgw reads the client IP address from
+  # X-Forwarded-For only for requests from these addresses.
+  TrustedProxies:
+    - 10.0.0.0/24
+  # Keys for the session cookie. Use the same keys on all instances.
+  SessionKey: REPLACE-ME-openssl-rand-hex-16
+  SessionEncryptionKey: REPLACE-ME-openssl-rand-hex-16
+Header:
+  # The header that holds the user name. Set it to the header your proxy
+  # sends.
+  UserHeader: X-Forwarded-User
+  # rdpgw accepts the user header only from these addresses. rdpgw does
+  # not start when this list is empty.
+  TrustedProxies:
+    - 10.0.0.0/24
+Security:
+  # Signs the gateway token in the RDP file. Use the same key on all instances.
+  PAATokenSigningKey: REPLACE-ME-openssl-rand-hex-16
