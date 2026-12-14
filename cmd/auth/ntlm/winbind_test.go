@@ -1,6 +1,7 @@
 package ntlm
 
 import (
+	"context"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -19,7 +20,8 @@ import (
 // (UTF-16LE) user name "my_username" appears in the AUTHENTICATE message,
 // NA otherwise. The name reported with AF is taken from $FAKE_AF_NAME. A
 // KK payload that contains "hang" makes it stall so timeouts can be
-// tested. The code of every request is appended to $FAKE_REQUESTS_FILE.
+// tested, and one that contains "slow" is answered with AF after a second.
+// The code of every request is appended to $FAKE_REQUESTS_FILE.
 const fakeNtlmAuth = `#!/bin/sh
 echo "$@" > "$FAKE_ARGS_FILE"
 while read -r code payload; do
@@ -30,6 +32,7 @@ while read -r code payload; do
     KK)
       case "$decoded" in
         *hang*) sleep 30 ;;
+        *slow*) sleep 1; printf 'AF %s\n' "$FAKE_AF_NAME" ;;
         *my_username*) printf 'AF %s\n' "$FAKE_AF_NAME" ;;
         *) echo "NA NT_STATUS_WRONG_PASSWORD" ;;
       esac ;;
@@ -305,6 +308,16 @@ func TestWinbindNegotiateRestartsHandshake(t *testing.T) {
 	}
 }
 
+// getContext returns the pending Context of session without removing it.
+func (h *NTLMAuth) getContext(session string) (Context, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if p := h.pending[session]; p != nil {
+		return p.ctx, true
+	}
+	return nil, false
+}
+
 func (c *winbindContext) isClosed() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -362,7 +375,7 @@ func TestWinbindHelperLimit(t *testing.T) {
 	}
 
 	// Finishing a handshake gives its slot back.
-	server.removeContext("A")
+	server.Close("A")
 	waitFor(t, "the slot of session A to be released", func() bool { return b.activeHelpers() == 1 })
 	if _, err := server.Authenticate(negotiateRequest(t, "C")); err != nil {
 		t.Errorf("negotiate should succeed once a slot is free: %v", err)
@@ -395,9 +408,7 @@ func TestWinbindFailedStartReleasesSlot(t *testing.T) {
 		if _, err := server.Authenticate(negotiateRequest(t, "S")); err == nil {
 			t.Fatalf("expected an error when ntlm_auth cannot be started")
 		}
-		if n := b.activeHelpers(); n != 0 {
-			t.Fatalf("attempt %d: activeHelpers() = %d, want 0", i, n)
-		}
+		waitFor(t, "the slot of the failed start to be released", func() bool { return b.activeHelpers() == 0 })
 	}
 }
 
@@ -410,36 +421,140 @@ func TestWinbindDefaultMaxHelpers(t *testing.T) {
 
 func TestWinbindExpiredHandshakeIsClosed(t *testing.T) {
 	b, _ := newFakeWinbind(t)
-	server := newNTLMAuth(b, 100*time.Millisecond, 50*time.Millisecond)
+	server := newNTLMAuth(b, 500*time.Millisecond)
+
+	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+		t.Fatal(err)
+	}
+	c, found := server.getContext("S")
+	if !found {
+		t.Fatal("no pending handshake right after the NEGOTIATE")
+	}
+	// The client never sends AUTHENTICATE: the handshake is dropped when
+	// its time is up, the helper is closed and the slot is given back.
+	waitFor(t, "the abandoned handshake to be closed", func() bool {
+		_, pending := server.getContext("S")
+		return !pending && c.(*winbindContext).isClosed() && b.activeHelpers() == 0
+	})
+}
+
+// The timer of a handshake that was replaced may still fire. It must not
+// drop the handshake that replaced it.
+func TestWinbindExpiryKeepsNewerHandshake(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	server := newNTLMAuth(b, time.Hour)
+
+	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+		t.Fatal(err)
+	}
+	server.mu.Lock()
+	first := server.pending["S"]
+	server.mu.Unlock()
+	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := server.getContext("S")
+
+	server.expire("S", first)
+
+	if c, found := server.getContext("S"); !found || c != second {
+		t.Fatalf("the timer of the replaced handshake dropped the new one")
+	}
+	if second.(*winbindContext).isClosed() {
+		t.Errorf("the new handshake was closed")
+	}
+	waitFor(t, "the replaced handshake to be closed", func() bool {
+		return first.ctx.(*winbindContext).isClosed() && b.activeHelpers() == 1
+	})
+}
+
+// The handshake timeout covers the wait for the AUTHENTICATE message, not
+// the time the backend needs to check it.
+func TestWinbindSlowAuthenticateIsNotExpired(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	t.Setenv("FAKE_AF_NAME", "my_username")
+	server := newNTLMAuth(b, 300*time.Millisecond)
+
+	res, err := server.Authenticate(negotiateRequest(t, "S"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.NtlmMessage == "" {
+		t.Fatal("no challenge")
+	}
+	// The fake helper answers this AUTHENTICATE after one second.
+	msg := authenticateMessage(negotiateUnicode, "my_username", "slow", 64)
+	res, err = server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
+	if err != nil {
+		t.Fatalf("authenticate: %v", err)
+	}
+	if !res.Authenticated {
+		t.Errorf("a slow AUTHENTICATE was cut off by the handshake timeout")
+	}
+	waitFor(t, "the helper to exit", func() bool { return b.activeHelpers() == 0 })
+}
+
+// Closing a hung helper takes a moment. The answer must not wait for it.
+func TestWinbindHungHelperDoesNotDelayAnswer(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	b.Timeout = 300 * time.Millisecond
+	server := NewNTLMAuthWithBackend(b)
+
+	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+		t.Fatal(err)
+	}
+	msg := authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", 64)
+	_, err := server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
+	if err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	// Close gives the helper a second to exit before it kills it, so the
+	// helper is still there when the answer did not wait for Close.
+	if n := b.activeHelpers(); n != 1 {
+		t.Errorf("%d helpers right after the answer, want 1: the answer waited for the helper to be closed", n)
+	}
+	waitFor(t, "the hung helper to be killed", func() bool { return b.activeHelpers() == 0 })
+}
+
+func TestCloseSession(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	server := NewNTLMAuthWithBackend(b)
 
 	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := server.getContext("S")
-	// The client never sends AUTHENTICATE: the janitor must close the
-	// helper and give the slot back.
-	waitFor(t, "the abandoned handshake to be closed", func() bool {
+
+	server.Close("unknown")
+	if _, found := server.getContext("S"); !found {
+		t.Fatalf("closing another session dropped the handshake")
+	}
+
+	server.Close("S")
+	server.Close("S")
+	if _, found := server.getContext("S"); found {
+		t.Errorf("the handshake is still pending after Close")
+	}
+	waitFor(t, "the helper to be closed", func() bool {
 		return c.(*winbindContext).isClosed() && b.activeHelpers() == 0
 	})
 }
 
-func TestWinbindNegotiateReplacesExpiredHandshake(t *testing.T) {
+// A caller that gave up while the NEGOTIATE was answered will not pass the
+// CHALLENGE on, and may already have reported the connection as closed.
+func TestNegotiateAbandonedByCaller(t *testing.T) {
 	b, _ := newFakeWinbind(t)
-	// The janitor does not run during the test, so the first handshake is
-	// expired but still in the cache when the second NEGOTIATE arrives.
-	server := newNTLMAuth(b, 50*time.Millisecond, time.Hour)
+	server := NewNTLMAuthWithBackend(b)
 
-	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := server.AuthenticateContext(ctx, negotiateRequest(t, "S")); err == nil {
+		t.Fatal("expected an error for an abandoned NEGOTIATE")
 	}
-	first, _ := server.getContext("S")
-	time.Sleep(100 * time.Millisecond)
-	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
-		t.Fatal(err)
+	if _, found := server.getContext("S"); found {
+		t.Errorf("an abandoned NEGOTIATE left a pending handshake")
 	}
-	waitFor(t, "the expired handshake to be closed", func() bool {
-		return first.(*winbindContext).isClosed() && b.activeHelpers() == 1
-	})
+	waitFor(t, "the helper to be closed", func() bool { return b.activeHelpers() == 0 })
 }
 
 func TestWinbindConcurrentNegotiateSameSession(t *testing.T) {

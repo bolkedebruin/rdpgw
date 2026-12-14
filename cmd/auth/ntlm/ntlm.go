@@ -1,6 +1,7 @@
 package ntlm
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -10,17 +11,14 @@ import (
 
 	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
 	"github.com/bolkedebruin/rdpgw/shared/auth"
-	"github.com/patrickmn/go-cache"
 )
 
 const (
-	// A legitimate client sends AUTHENTICATE right after it receives the
-	// CHALLENGE, so an unfinished handshake is dropped after a short time.
-	// The janitor runs at the same interval because expired entries are
-	// only released when it removes them: a handshake holds its resources
-	// for at most cacheExpiration + cleanupInterval.
-	cacheExpiration = 15 * time.Second
-	cleanupInterval = 15 * time.Second
+	// pendingTimeout is how long a handshake may wait for its AUTHENTICATE
+	// message. A legitimate client sends it right after it receives the
+	// CHALLENGE, on the same connection, so a few seconds are plenty. The
+	// time the backend needs to check the AUTHENTICATE does not count.
+	pendingTimeout = 5 * time.Second
 
 	ntlmSignature = "NTLMSSP\x00"
 
@@ -34,14 +32,19 @@ const (
 // duration of the handshake and delegates the actual protocol work to a
 // Backend.
 type NTLMAuth struct {
-	contextCache *cache.Cache
-	backend      Backend
+	backend Backend
+	timeout time.Duration
 
-	// storeMu makes replacing the Context of a session atomic. Without it
-	// two concurrent NEGOTIATEs for one session could both find the slot
-	// empty, and the second Set would overwrite the first Context without
-	// evicting it, so it would never be closed.
-	storeMu sync.Mutex
+	// mu guards pending, the handshakes that wait for their AUTHENTICATE.
+	mu      sync.Mutex
+	pending map[string]*pendingHandshake
+}
+
+// pendingHandshake is a Context waiting for its AUTHENTICATE message, with
+// the timer that drops it when the message does not arrive in time.
+type pendingHandshake struct {
+	ctx   Context
+	timer *time.Timer
 }
 
 // NewNTLMAuth returns an NTLMAuth backed by the in-process verifier that
@@ -52,28 +55,27 @@ func NewNTLMAuth(database database.Database) *NTLMAuth {
 }
 
 func NewNTLMAuthWithBackend(backend Backend) *NTLMAuth {
-	return newNTLMAuth(backend, cacheExpiration, cleanupInterval)
+	return newNTLMAuth(backend, pendingTimeout)
 }
 
-func newNTLMAuth(backend Backend, expiration, cleanup time.Duration) *NTLMAuth {
-	h := &NTLMAuth{
-		contextCache: cache.New(expiration, cleanup),
-		backend:      backend,
+func newNTLMAuth(backend Backend, timeout time.Duration) *NTLMAuth {
+	return &NTLMAuth{
+		backend: backend,
+		timeout: timeout,
+		pending: make(map[string]*pendingHandshake),
 	}
-	// Make sure abandoned handshakes release their resources (e.g. child
-	// processes held by the winbind backend). Delete() triggers this too.
-	// Close may wait for a child process to exit, so it runs in its own
-	// goroutine: neither the janitor nor a caller holding storeMu waits
-	// for it.
-	h.contextCache.OnEvicted(func(_ string, v interface{}) {
-		if c, ok := v.(Context); ok {
-			go c.Close()
-		}
-	})
-	return h
 }
 
+// Authenticate handles one NTLM message of the handshake of
+// message.Session.
 func (h *NTLMAuth) Authenticate(message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
+	return h.AuthenticateContext(context.Background(), message)
+}
+
+// AuthenticateContext is Authenticate for a caller that may give up: when
+// ctx is done by the time a NEGOTIATE has been answered, nobody is left to
+// receive the CHALLENGE, so the handshake is dropped at once.
+func (h *NTLMAuth) AuthenticateContext(ctx context.Context, message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
 	r := &auth.NtlmResponse{}
 	r.Authenticated = false
 
@@ -99,23 +101,30 @@ func (h *NTLMAuth) Authenticate(message *auth.NtlmRequest) (*auth.NtlmResponse, 
 	case messageTypeNegotiate:
 		// A NEGOTIATE message always starts a new handshake, even if a
 		// previous one for this session was left unfinished.
-		h.removeContext(message.Session)
+		h.Close(message.Session)
 		c := h.backend.NewContext()
 		challenge, err := c.Negotiate(raw)
 		if err != nil {
-			c.Close()
+			closeContext(c)
 			return r, err
 		}
-		h.storeContext(message.Session, c)
+		if ctx.Err() != nil {
+			closeContext(c)
+			return r, fmt.Errorf("NTLM negotiate abandoned by the caller: %w", ctx.Err())
+		}
+		h.store(message.Session, c)
 		r.NtlmMessage = base64.StdEncoding.EncodeToString(challenge)
 		return r, nil
 
 	case messageTypeAuthenticate:
-		c, found := h.getContext(message.Session)
+		// Taking the Context out first stops its timer, so a slow
+		// backend is not cut off by the handshake timeout. The
+		// handshake is over after this message, whatever the outcome.
+		c, found := h.take(message.Session)
 		if !found {
 			return r, errors.New("New NTLM auth sequence should start with negotiate request")
 		}
-		defer h.removeContext(message.Session)
+		defer closeContext(c)
 		username, ok, err := c.Authenticate(raw)
 		if err != nil {
 			return r, err
@@ -140,25 +149,68 @@ func parseMessageType(raw []byte) (uint32, error) {
 	return binary.LittleEndian.Uint32(raw[8:12]), nil
 }
 
-func (h *NTLMAuth) getContext(session string) (Context, bool) {
-	if c_, found := h.contextCache.Get(session); found {
-		if c, ok := c_.(Context); ok {
-			return c, true
-		}
+// Close drops the unfinished handshake of session, if there is one. The
+// gateway calls it when the client's connection is gone.
+func (h *NTLMAuth) Close(session string) {
+	if c, found := h.take(session); found {
+		closeContext(c)
 	}
-	return nil, false
 }
 
-// storeContext registers c as the handshake of session. A Context that is
-// still registered for the session is evicted, and therefore closed, even
-// if it has already expired: Set alone would overwrite it silently.
-func (h *NTLMAuth) storeContext(session string, c Context) {
-	h.storeMu.Lock()
-	defer h.storeMu.Unlock()
-	h.contextCache.Delete(session)
-	h.contextCache.Set(session, c, cache.DefaultExpiration)
+// store registers c as the handshake of session and starts its timer.
+func (h *NTLMAuth) store(session string, c Context) {
+	p := &pendingHandshake{ctx: c}
+
+	h.mu.Lock()
+	old := h.pending[session]
+	h.pending[session] = p
+	// Started with the lock held, so that expire cannot run before the
+	// handshake is registered.
+	p.timer = time.AfterFunc(h.timeout, func() { h.expire(session, p) })
+	h.mu.Unlock()
+
+	// Two NEGOTIATEs for one session at the same time both find the
+	// session free, so the second one to arrive here replaces the first.
+	if old != nil {
+		old.timer.Stop()
+		closeContext(old.ctx)
+	}
 }
 
-func (h *NTLMAuth) removeContext(session string) {
-	h.contextCache.Delete(session)
+// take removes the handshake of session and returns its Context. The
+// caller must close it.
+func (h *NTLMAuth) take(session string) (Context, bool) {
+	h.mu.Lock()
+	p := h.pending[session]
+	delete(h.pending, session)
+	h.mu.Unlock()
+
+	if p == nil {
+		return nil, false
+	}
+	p.timer.Stop()
+	return p.ctx, true
+}
+
+// expire drops p when its timer fires. A timer cannot always be stopped
+// in time, so p is only removed while it is still the handshake of the
+// session: a newer handshake of the same session must stay.
+func (h *NTLMAuth) expire(session string, p *pendingHandshake) {
+	h.mu.Lock()
+	current := h.pending[session] == p
+	if current {
+		delete(h.pending, session)
+	}
+	h.mu.Unlock()
+
+	if current {
+		closeContext(p.ctx)
+	}
+}
+
+// closeContext releases c without making the caller wait. Close may wait
+// for a child process to exit, and the answer to the gateway must not be
+// held up by that.
+func closeContext(c Context) {
+	go c.Close()
 }
