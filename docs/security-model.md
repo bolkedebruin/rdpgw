@@ -153,15 +153,14 @@ To enforce a redirection policy, set the same policy on the RDP host as well.
 
 - **A compromised rdpgw host.** An attacker with access to the host can read the keys and make valid tokens.
 - **A compromised IdP, KDC, PAM back end or reverse proxy.** rdpgw accepts their decisions.
-- **Replay of a PAA token in its lifetime.** The token is a bearer token for 5 minutes. rdpgw does not mark a token as used.
-  With `Security.VerifyClientIp`, the replay must come from the same IP address. Clients behind the same NAT share an address.
-- **Password guessing.** rdpgw does not limit the number of failed sign-in attempts. Use the IdP, PAM (for example `pam_faillock`) or the reverse proxy to do this.
+- **A copied RDP file.** The RDP file holds a token that is valid for 5 minutes. Treat the file as a credential: do not share it, and keep `Security.VerifyClientIp` set to `true`.
+- **Password guessing.** Limit failed sign-in attempts in the IdP, in PAM (for example `pam_faillock`) or in the reverse proxy.
 - **Weaknesses of NTLM.** Microsoft deprecated NTLM. rdpgw-auth must keep the NTLM passwords as plain text, because the NTLM check needs them.
   See [NTLM authentication](ntlm-authentication.md).
 - **Attacks on the RDP host.** After the channel opens, rdpgw relays all bytes. Keep the RDP hosts updated and require NLA.
 - **Lateral movement with `any` and `Server.AllowPrivateDestinations: true`.** Every authenticated user can then reach every internal host on an allowed port.
   Use a firewall to limit the hosts that rdpgw can reach.
-- **Denial of service.** rdpgw has no rate limits and no connection limits.
+- **Denial of service.** Limit connections and request rates in the reverse proxy or the firewall in front of rdpgw.
 
 ### Endpoints without authentication
 
