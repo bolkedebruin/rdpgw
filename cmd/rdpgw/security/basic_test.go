@@ -27,7 +27,7 @@ func TestCheckHost(t *testing.T) {
 
 	// check any
 	HostSelection = "any"
-	host := "try.my.server:3389"
+	host := "203.0.113.10:3389"
 	if ok, err := CheckHost(ctx, host); !ok || err != nil {
 		t.Fatalf("%s should be allowed with host selection %s (err: %s)", host, HostSelection, err)
 	}
