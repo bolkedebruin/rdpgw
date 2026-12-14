@@ -9,9 +9,11 @@ Server:
  # BindAddress: "192.168.1.10"  # Specific IP
  Hosts:
   - xrdp:3389
- RoundRobin: false
- SessionKey: thisisasessionkeyreplacethisjetz
- SessionEncryptionKey: thisisasessionkeyreplacethisnunu
+ # Generate each key with: openssl rand -hex 16
+ # A key that is not exactly 32 characters long is replaced with a random
+ # key at start.
+ SessionKey: REPLACE-ME-openssl-rand-hex-16
+ SessionEncryptionKey: REPLACE-ME-openssl-rand-hex-16
 OpenId:
  ProviderUrl: http://keycloak:8080/auth/realms/rdpgw
  ClientId: rdpgw
@@ -19,6 +21,6 @@ OpenId:
 Client:
  UsernameTemplate: "{{ username }}"
 Security:
-  PAATokenSigningKey: prettypleasereplacemeinproductio
+  PAATokenSigningKey: REPLACE-ME-openssl-rand-hex-16
 Caps:
  TokenAuth: true
