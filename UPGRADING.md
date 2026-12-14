@@ -1,5 +1,16 @@
 # Upgrading
 
+## Upgrading from 3.1.3 to 3.1.4
+
+### Environment values with spaces
+
+3.1.3 did not start when an environment variable for a text option had a
+space, for example `RDPGW_CLIENT__USERNAME_TEMPLATE="{{ username }}"`.
+Only list options, such as `RDPGW_SERVER__AUTHENTICATION="local ntlm"`,
+now split a value at spaces. Text options keep the value as it is. Before
+3.1.3 rdpgw ignored such a value, so check that the value is what you
+want.
+
 ## Upgrading from 3.1.2 to 3.1.3
 
 ### Configuration errors stop the gateway at start

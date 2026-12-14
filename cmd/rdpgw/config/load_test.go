@@ -106,11 +106,22 @@ func TestCheckHeaderTokenAuth(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesListForString(t *testing.T) {
-	// A value with a space is a list, which a string option cannot take.
+func TestLoadEnvironmentSpaces(t *testing.T) {
 	p := writeConfig(t, "")
-	t.Setenv("RDPGW_OPEN_ID__CLIENT_SECRET", "a b")
-	if _, err := load(p); err == nil {
-		t.Fatal("load accepted a list for openid.clientsecret")
+	t.Setenv("RDPGW_CLIENT__USERNAME_TEMPLATE", "{{ username }}")
+	t.Setenv("RDPGW_SERVER__AUTHENTICATION", "local  ntlm")
+	t.Setenv("RDPGW_SERVER__ALLOWED_DESTINATION_PORTS", "3389 3390")
+	c, err := load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Client.UsernameTemplate != "{{ username }}" {
+		t.Errorf("client.usernametemplate = %q", c.Client.UsernameTemplate)
+	}
+	if strings.Join(c.Server.Authentication, ",") != "local,ntlm" {
+		t.Errorf("server.authentication = %q", c.Server.Authentication)
+	}
+	if len(c.Server.AllowedDestinationPorts) != 2 || c.Server.AllowedDestinationPorts[1] != 3390 {
+		t.Errorf("server.alloweddestinationports = %v", c.Server.AllowedDestinationPorts)
 	}
 }

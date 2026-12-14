@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -337,9 +338,10 @@ func load(configFile string) (Configuration, error) {
 
 		v = strings.Trim(v, " ")
 
-		// handle lists
-		if strings.Contains(v, " ") {
-			return key, strings.Split(v, " ")
+		// A list option takes its items separated by spaces. Other
+		// options keep the value as it is, spaces included.
+		if listOptions[strings.ToLower(key)] && strings.Contains(v, " ") {
+			return key, strings.Fields(v)
 		}
 		return key, v
 
@@ -374,6 +376,26 @@ func load(configFile string) (Configuration, error) {
 	}
 	return c, nil
 }
+
+// listOptions holds the lower-case names, as section.option, of the
+// options of Configuration that are lists.
+var listOptions = func() map[string]bool {
+	m := map[string]bool{}
+	top := reflect.TypeOf(Configuration{})
+	for i := 0; i < top.NumField(); i++ {
+		sec := top.Field(i)
+		if sec.Type.Kind() != reflect.Struct {
+			continue
+		}
+		for j := 0; j < sec.Type.NumField(); j++ {
+			f := sec.Type.Field(j)
+			if f.Type.Kind() == reflect.Slice {
+				m[strings.ToLower(sec.Tag.Get("koanf")+"."+f.Tag.Get("koanf"))] = true
+			}
+		}
+	}
+	return m
+}()
 
 // mergeLower copies every option of src into k under its lower-case name,
 // so that each spelling of a name sets the same option. A source that
