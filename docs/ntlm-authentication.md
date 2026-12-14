@@ -1,298 +1,243 @@
-# NTLM Authentication
+# Configure NTLM authentication
 
-RDPGW supports NTLM authentication for simple setup with Windows clients, particularly useful for small deployments with a limited number of users.
+With NTLM, the client signs in to the gateway with a user name and a password.
+rdpgw sends the NTLM messages to the helper program rdpgw-auth.
+rdpgw-auth verifies the password with a user file. The client does not download an RDP file from rdpgw.
+
+Use this mode only for clients that cannot use Kerberos or OpenID Connect.
+Examples are the Windows App on macOS, iOS and Android, and Windows clients outside a domain.
+The Windows Remote Desktop client (mstsc) and the Windows App support NTLM.
+For other clients, see the [clients reference](clients.md).
+
+You cannot enable `ntlm` and `kerberos` together. Both use the `Negotiate` scheme, so rdpgw does not start with both.
 
 ## NTLM is deprecated
 
 Microsoft deprecated all versions of NTLM, including NTLMv2, in June 2024.
-NTLMv1 is removed from Windows 11 24H2 and Windows Server 2025, and
+Windows 11 24H2 and Windows Server 2025 do not contain NTLMv1.
 Microsoft plans to disable NTLM by default in a later Windows release.
-NTLMv2 still works today, and rdpgw keeps supporting it for clients that
-cannot use Kerberos, such as the Windows App on macOS, iOS and Android and
-Windows clients outside a domain.
 
-rdpgw only maintains NTLM for compatibility and does not plan new NTLM
-features. Where your clients can use it, prefer
-[Kerberos](kerberos-authentication.md) with the KDC proxy, or
-[OpenID Connect](openid-authentication.md).
+NTLMv2 still works today. rdpgw keeps NTLMv2 for clients that cannot use Kerberos,
+such as the Windows App on macOS, iOS and Android, and Windows clients outside a domain.
+rdpgw maintains NTLM only for compatibility and does not plan new NTLM features.
+Where your clients can use them, use [Kerberos](kerberos-authentication.md) with the KDC proxy,
+or [OpenID Connect](openid-authentication.md).
 
-## Advantages
+## Limits of this mode
 
-- **Easy Setup**: Simple configuration without external dependencies
-- **Windows Client Support**: Works with default Windows client `mstsc`
-- **No External Services**: Self-contained authentication mechanism
-- **Quick Deployment**: Ideal for small teams or testing environments
+- rdpgw-auth keeps the passwords in plain text. The NTLMv2 protocol needs the password on the server side.
+- rdpgw-auth has its own user list. It does not use Active Directory or PAM.
+- NTLM needs one connection from the proxy to rdpgw for each client connection.
+    If a proxy shares its connections to rdpgw between clients, NTLM sign-in fails. An example is nginx with `keepalive` in the `upstream` block.
+    See [reverse proxy](reverse-proxy.md) before you put a proxy in front of rdpgw.
 
-## Security Warning
+## Prerequisites
 
-**⚠️ Plain Text Storage**: Passwords are currently stored in plain text to support the NTLM authentication protocol. Keep configuration files secure and avoid reusing passwords for other applications.
+- A DNS name for the gateway, and a TLS certificate for that name. mstsc needs a certificate that it trusts.
+- The `rdpgw-auth` program. It is in the container image at `/opt/rdpgw/rdpgw-auth`.
+- A list of user names and passwords for the gateway.
 
-## Configuration
+## Authentication flow
 
-### 1. Gateway Configuration
+1. The client sends a request to the gateway without credentials.
+2. rdpgw answers with `401 Unauthorized`. The answer offers `WWW-Authenticate: NTLM` and `WWW-Authenticate: Negotiate`.
+    To the Windows App (WebSocket subprotocol `binary`), rdpgw offers only `NTLM`.
+3. The client sends an NTLM NEGOTIATE message.
+    rdpgw sends it to rdpgw-auth with the client address and port as the session key.
+4. rdpgw-auth makes a CHALLENGE message. rdpgw sends it to the client in a `401` answer.
+5. The client sends an NTLM AUTHENTICATE message on the same connection.
+    rdpgw-auth verifies the NTLMv2 response with the password of the user in its user file.
+6. If the password is correct, rdpgw connects the client to the RDP host.
 
-Configure RDPGW to use NTLM authentication:
+## Configure rdpgw-auth
 
-```yaml
-Server:
-  Authentication:
-    - ntlm
-Caps:
-  TokenAuth: false
-```
+1. Copy [examples/rdpgw-auth-ntlm.yaml](https://github.com/bolkedebruin/rdpgw/blob/master/examples/rdpgw-auth-ntlm.yaml) to `rdpgw-auth.yaml`. Add your users:
 
-### 2. Authentication Helper Configuration
+    ```yaml
+    Users:
+      - Username: alice
+        Password: REPLACE-ME-password-for-alice
+      - Username: bob
+        Password: REPLACE-ME-password-for-bob
+    ```
 
-Create configuration file for `rdpgw-auth` with user credentials:
+    User names are case-sensitive. rdpgw-auth ignores the domain that the user types.
+2. Let only the user that runs rdpgw-auth read the file:
 
-```yaml
-# /etc/rdpgw-auth.yaml
-Users:
-  - Username: "alice"
-    Password: "secure_password_1"
-  - Username: "bob"
-    Password: "secure_password_2"
-  - Username: "admin"
-    Password: "admin_secure_password"
-```
+    ```bash
+    chmod 600 rdpgw-auth.yaml
+    ```
 
-During the handshake `rdpgw-auth` identifies itself with its host name and
-the workgroup `WORKGROUP`. Current Windows clients reject a handshake without
-these names. They are not used to check passwords, so users can type their
-name with or without a domain.
+3. Start rdpgw-auth:
 
-### 3. Start Authentication Helper
+    ```bash
+    rdpgw-auth -c /etc/rdpgw/rdpgw-auth.yaml -s /tmp/rdpgw-auth.sock
+    ```
 
-Run the `rdpgw-auth` helper with NTLM configuration:
+    Without `-c`, rdpgw-auth reads `rdpgw-auth.yaml` in the current directory.
+    Without `-s`, it uses `/tmp/rdpgw-auth.sock`.
+4. If rdpgw runs as a different user than rdpgw-auth, allow that user to use the socket.
+    Add `--allow-uid <uid>` or `--allow-gid <gid>`. See [Allow rdpgw to use the socket](pam-authentication.md#allow-rdpgw-to-use-the-socket).
 
-```bash
-./rdpgw-auth -c /etc/rdpgw-auth.yaml -s /tmp/rdpgw-auth.sock
-```
+To add, change or delete a user, edit the file and restart rdpgw-auth.
 
-## Authentication Flow
+During the handshake, rdpgw-auth identifies itself with its host name and the workgroup `WORKGROUP`.
+Current Windows clients reject a handshake without these names.
+rdpgw-auth does not use these names to verify passwords.
 
-1. Client initiates NTLM handshake with gateway
-2. Gateway forwards NTLM messages to `rdpgw-auth`
-3. Helper validates credentials against configured user database
-4. Client connects directly on successful authentication
+## Configure rdpgw
 
-## User Management
+1. Copy [examples/rdpgw-ntlm.yaml](https://github.com/bolkedebruin/rdpgw/blob/master/examples/rdpgw-ntlm.yaml) to `rdpgw.yaml`.
+    The minimum configuration is:
 
-### Adding Users
+    ```yaml
+    Server:
+      Authentication:
+        - ntlm
+      GatewayAddress: gateway.example.com
+      CertFile: /etc/rdpgw/gateway.crt
+      KeyFile: /etc/rdpgw/gateway.key
+      Hosts:
+        - rdp-host.example.com:3389
+      AuthSocket: /tmp/rdpgw-auth.sock
+    Caps:
+      TokenAuth: false
+    ```
 
-Edit the configuration file and restart the helper:
+2. Set [`Server.AuthSocket`](configuration.md#serverauthsocket) to the socket path of rdpgw-auth (`-s`).
+3. Set [`Caps.TokenAuth`](configuration.md#capstokenauth) to `false`. Its default value is `true`.
+4. Put the RDP hosts in [`Server.Hosts`](configuration.md#serverhosts).
+    Use the host name and the port, for example `rdp-host.example.com:3389`.
+    The client sends the host name and the port, and rdpgw compares the full value.
+5. Start rdpgw.
 
-```yaml
-Users:
-  - Username: "newuser"
-    Password: "new_secure_password"
-  - Username: "existing_user"
-    Password: "existing_password"
-```
+### Run rdpgw and rdpgw-auth in containers
 
-### Password Rotation
-
-1. Update passwords in configuration file
-2. Restart `rdpgw-auth` helper
-3. Notify users of password changes
-
-### User Removal
-
-Remove user entries from configuration and restart helper.
-
-## Deployment Options
-
-### Systemd Service
-
-Create `/etc/systemd/system/rdpgw-auth.service`:
-
-```ini
-[Unit]
-Description=RDPGW NTLM Authentication Helper
-After=network.target
-
-[Service]
-Type=simple
-User=rdpgw
-ExecStart=/usr/local/bin/rdpgw-auth -c /etc/rdpgw-auth.yaml -s /tmp/rdpgw-auth.sock
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### Docker Deployment
+The container image starts rdpgw-auth only for `local` authentication.
+For NTLM, run rdpgw-auth in a second container from the same image.
+Share `/tmp` between the two containers, because the default socket path is `/tmp/rdpgw-auth.sock`.
+Both containers run as UID 1001, so rdpgw-auth accepts the connections from rdpgw.
 
 ```yaml
-# docker-compose.yml
 services:
   rdpgw-auth:
-    image: rdpgw-auth
+    image: bolkedebruin/rdpgw:latest
+    entrypoint: ["/opt/rdpgw/rdpgw-auth", "-c", "/etc/rdpgw/rdpgw-auth.yaml"]
     volumes:
-      - ./rdpgw-auth.yaml:/etc/rdpgw-auth.yaml:ro
+      - ./rdpgw-auth.yaml:/etc/rdpgw/rdpgw-auth.yaml:ro
       - auth-socket:/tmp
-    restart: always
-
   rdpgw:
-    image: rdpgw
+    image: bolkedebruin/rdpgw:latest
+    ports:
+      - "443:443"
     volumes:
+      - ./rdpgw.yaml:/opt/rdpgw/rdpgw.yaml:ro
+      - ./gateway.crt:/etc/rdpgw/gateway.crt:ro
+      - ./gateway.key:/etc/rdpgw/gateway.key:ro
       - auth-socket:/tmp
     depends_on:
       - rdpgw-auth
-
 volumes:
   auth-socket:
 ```
 
-### Kubernetes Deployment
+- rdpgw reads `rdpgw.yaml` from its working directory `/opt/rdpgw`.
+- UID 1001 must be able to read the mounted files.
+- Mount a directory for the socket, not the socket file. rdpgw-auth deletes the socket file and makes a new one when it starts.
 
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: rdpgw-auth-config
-data:
-  rdpgw-auth.yaml: |
-    Users:
-      - Username: "user1"
-        Password: "password1"
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: rdpgw-auth
-spec:
-  template:
-    spec:
-      containers:
-      - name: rdpgw-auth
-        image: rdpgw-auth
-        volumeMounts:
-        - name: config
-          mountPath: /etc/rdpgw-auth.yaml
-          subPath: rdpgw-auth.yaml
-      volumes:
-      - name: config
-        configMap:
-          name: rdpgw-auth-config
-```
+## Configure the client
 
-## Client Configuration
+rdpgw does not make RDP files in this mode. Configure the gateway in the client, or give the users an RDP file.
 
-### Windows (mstsc)
+1. Set the gateway server name to `gateway.example.com`. Use the DNS name, not an IP address.
+2. Set the RDP host name to a value from `Server.Hosts`, for example `rdp-host.example.com`.
+3. Sign in with a user name and a password from `rdpgw-auth.yaml`.
+    mstsc connects only if you save the gateway credentials, or if you type a domain, for example `.\alice`.
 
-NTLM authentication works seamlessly with the default Windows Remote Desktop client:
+## Verify
 
-1. Configure gateway address in RDP settings
-2. Save gateway credentials when prompted
-3. Connect using domain credentials or local accounts
+1. Start rdpgw-auth. Make sure that its log contains this line:
 
-### Windows App (Android, iOS, iPadOS and macOS)
+    ```text
+    Starting auth server on /tmp/rdpgw-auth.sock
+    ```
 
-The Windows App (formerly Microsoft Remote Desktop) on mobile platforms and
-macOS can use NTLM gateway authentication. These clients connect with
-`Sec-WebSocket-Protocol: binary`, and the gateway offers them only
-`WWW-Authenticate: NTLM` (no `Negotiate`). Other clients get both `NTLM` and
-`Negotiate`. If Basic authentication is also enabled, its offer follows the
-NTLM offers.
+2. Start rdpgw. Make sure that its log contains this line:
 
-`rdpgw-auth` supports the way these clients negotiate:
+    ```text
+    enabling NTLM authentication
+    ```
 
-- The challenge only offers features that the client asks for and never offers
-  connectionless (datagram) NTLM. Earlier versions offered it, and the client
-  failed with "the remote server does not support the required NTLM features".
-- The client sends an empty LM response. Earlier versions rejected this
-  message. The LM response is not used to check the password, because
-  `rdpgw-auth` only accepts the NTLMv2 response.
+3. Connect with a client. The rdpgw-auth log shows these lines:
 
-### Alternative Clients
+    ```text
+    [192.0.2.10:51234] Sending NTLM challenge
+    [192.0.2.10:51234] User: alice authenticated using NTLM
+    ```
 
-NTLM is widely supported across RDP clients:
+4. The rdpgw log shows these lines:
 
-- **mRemoteNG** (Windows)
-- **Royal TS/TSX** (Windows/macOS)
-- **Remmina** (Linux)
-- **FreeRDP** (Cross-platform)
+    ```text
+    NTLM: User alice authenticated
+    Establishing connection to RDP server: rdp-host.example.com:3389
+    Connection established
+    ```
 
-## Security Best Practices
+## Troubleshoot
 
-### File Permissions
+For more entries and for the data to collect, see [troubleshooting](troubleshooting.md).
+rdpgw and rdpgw-auth have no debug or verbose option. They always write their log to standard error.
 
-Secure the configuration file:
+### `Cannot reach authentication provider` or `Error talking to authentication provider`
 
-```bash
-sudo chown rdpgw:rdpgw /etc/rdpgw-auth.yaml
-sudo chmod 600 /etc/rdpgw-auth.yaml
-```
+rdpgw cannot use the socket of rdpgw-auth.
 
-### Password Policy
+1. Make sure that rdpgw-auth runs.
+2. Make sure that `Server.AuthSocket` and the `-s` option of rdpgw-auth have the same path.
+3. Look in the rdpgw-auth log for `rejecting connection from uid=`.
+    If you find it, add the UID or GID of rdpgw with `--allow-uid` or `--allow-gid`.
 
-- Use strong, unique passwords for each user
-- Implement regular password rotation
-- Avoid reusing passwords from other systems
-- Consider minimum password length requirements
+### `NTLM: unknown username specified`
 
-### Network Security
+The user name is not in `rdpgw-auth.yaml`. User names are case-sensitive.
 
-- Deploy gateway behind TLS termination
-- Use private networks when possible
-- Implement network-level access controls
-- Monitor authentication logs for suspicious activity
+### `Failed to process NTLM authenticate message`
 
-### Access Control
+The password is not correct, or the client did not send an NTLMv2 response.
 
-- Limit user accounts to necessary personnel only
-- Regularly audit user list and remove inactive accounts
-- Use principle of least privilege
-- Consider time-based access restrictions
+### `New NTLM auth sequence should start with negotioate request`
 
-## Migration Path
+rdpgw-auth received an AUTHENTICATE message for a session without a NEGOTIATE message.
+The usual cause is a reverse proxy that sends the messages of one client on different connections to rdpgw.
+Use a proxy that keeps one connection to rdpgw for each client connection. See [reverse proxy](reverse-proxy.md).
 
-For production environments, consider migrating to more secure authentication methods:
+The text `negotioate` is the exact text in the log.
 
-### To OpenID Connect
-- Better password security (hashed storage)
-- MFA support
-- Centralized user management
-- SSO integration
+### `the remote server does not support the required NTLM features`
 
-### To Kerberos
-- No password storage in gateway
-- Enterprise authentication integration
-- Stronger cryptographic security
-- Seamless Windows domain integration
+The Windows App shows this message. Upgrade rdpgw-auth.
+Earlier versions offered connectionless (datagram) NTLM, and rejected the empty LM response of the Windows App.
 
-## Troubleshooting
+### Sign-in fails after Windows updates
 
-### Common Issues
+Clients that negotiate signing reject a handshake without server names since the November 2026 Windows updates.
+Upgrade rdpgw-auth. Earlier versions sent empty server names.
 
-1. **Authentication Failed**: Verify username/password in configuration
-2. **"The remote server does not support the required NTLM features"** (Windows App on mobile/macOS): upgrade `rdpgw-auth` to a version with the fixes described under [Windows App](#windows-app-android-ios-ipados-and-macos)
-3. **Logon failure after Windows updates** on clients that negotiate signing: upgrade `rdpgw-auth`. Older versions sent empty server names, which Windows rejects since the November 2026 updates
-4. **Helper Not Running**: Check if `rdpgw-auth` process is active
-5. **Socket Errors**: Verify socket path and permissions
+## Security notes
 
-### Debug Commands
+- rdpgw-auth keeps the passwords in plain text. Anyone who can read `rdpgw-auth.yaml` has all passwords.
+    Do not use these passwords for other systems.
+- Every user in `rdpgw-auth.yaml` can connect to every host in `Server.Hosts`.
+- rdpgw-auth accepts socket connections only from its own UID and from the UIDs and GIDs that you allow.
+    Allow only the user that runs rdpgw.
+- NTLM does not protect against a man-in-the-middle by itself. The TLS connection to the gateway does.
+    Use a certificate that the clients verify.
 
-```bash
-# Check helper process
-ps aux | grep rdpgw-auth
+For the full trust model, see the [security model](security-model.md).
 
-# Verify configuration
-cat /etc/rdpgw-auth.yaml
+## Related pages
 
-# Test socket connectivity
-ls -la /tmp/rdpgw-auth.sock
-
-# Monitor authentication logs
-journalctl -u rdpgw-auth -f
-```
-
-### Log Analysis
-
-Enable debug logging in `rdpgw-auth` for detailed NTLM protocol analysis:
-
-```bash
-./rdpgw-auth -c /etc/rdpgw-auth.yaml -s /tmp/rdpgw-auth.sock -v
-```
+- [Kerberos authentication](kerberos-authentication.md), the preferred mode for domain clients
+- [PAM authentication](pam-authentication.md), which uses the same rdpgw-auth program
+- [Reverse proxy](reverse-proxy.md)
+- [Clients reference](clients.md)
