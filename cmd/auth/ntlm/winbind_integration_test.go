@@ -4,6 +4,7 @@ package ntlm
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"log"
 	"os"
@@ -11,25 +12,36 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bolkedebruin/rdpgw/shared/auth"
 	"github.com/m7913d/go-ntlm/ntlm"
 )
 
-// The integration test runs the winbind backend against Samba's real
-// ntlm_auth, without a domain controller and without winbindd: ntlm_auth
-// produces the CHALLENGE on its own, and the test checks that it is one a
-// Windows client accepts. Run it with "make test-integration", which
-// builds an image with ntlm_auth and a minimal smb.conf and runs the test
-// once with a fully qualified and once with a short host name.
+// The integration tests run the winbind backend against Samba's real
+// ntlm_auth, without a domain controller. Run them with
+// "make test-integration", which builds an image with ntlm_auth, a
+// standalone winbindd and two local test users, and runs the tests once
+// with a fully qualified and once with a short host name.
+//
+// ntlm_auth produces the CHALLENGE on its own; one test checks that it is
+// one a Windows client accepts. For the AUTHENTICATE message, ntlm_auth
+// asks winbindd, which checks it against Samba's local password database.
+// What can only be tested against a real domain (the names winbind
+// reports for domain users, group membership through a domain controller)
+// is not covered here.
 //
 // Environment:
 //
-//	RDPGW_TEST_NTLM_AUTH     ntlm_auth binary (default /usr/bin/ntlm_auth)
-//	RDPGW_TEST_NETBIOS_NAME  "netbios name" of smb.conf (required)
-//	RDPGW_TEST_DNS_DOMAIN    the domain part of the host name, expected
-//	                         as MsvAvDnsDomainName. Empty for a short
-//	                         host name: the test then expects the
-//	                         warning of the backend about the missing
-//	                         name (required, may be empty)
+//	RDPGW_TEST_NTLM_AUTH       ntlm_auth binary (default /usr/bin/ntlm_auth)
+//	RDPGW_TEST_NETBIOS_NAME    "netbios name" of smb.conf (required)
+//	RDPGW_TEST_DNS_DOMAIN      the domain part of the host name, expected
+//	                           as MsvAvDnsDomainName. Empty for a short
+//	                           host name: the test then expects the
+//	                           warning of the backend about the missing
+//	                           name (required, may be empty)
+//	RDPGW_TEST_USER            a user in Samba's local password database
+//	RDPGW_TEST_PASSWORD        and the password
+//	RDPGW_TEST_OTHER_USER      a second user
+//	RDPGW_TEST_OTHER_PASSWORD  and the password
 
 // testSID is passed as --require-membership-of. A SID needs no name
 // lookup, so ntlm_auth accepts it without winbindd.
@@ -44,14 +56,8 @@ var challengeExtraFlags = flags(
 )
 
 func TestIntegrationWinbindChallenge(t *testing.T) {
-	ntlmAuth := os.Getenv("RDPGW_TEST_NTLM_AUTH")
-	if ntlmAuth == "" {
-		ntlmAuth = "/usr/bin/ntlm_auth"
-	}
-	netbiosName := requireEnv(t, "RDPGW_TEST_NETBIOS_NAME")
-	if netbiosName == "" {
-		t.Fatal("RDPGW_TEST_NETBIOS_NAME must not be empty")
-	}
+	ntlmAuth := ntlmAuthPath()
+	netbiosName := requireNonEmptyEnv(t, "RDPGW_TEST_NETBIOS_NAME")
 	dnsDomain := requireEnv(t, "RDPGW_TEST_DNS_DOMAIN")
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -186,6 +192,25 @@ func negotiateMessage(flags ntlm.NegotiateFlags) []byte {
 	return m.Bytes()
 }
 
+// ntlmAuthPath returns the ntlm_auth binary to test against.
+func ntlmAuthPath() string {
+	if p := os.Getenv("RDPGW_TEST_NTLM_AUTH"); p != "" {
+		return p
+	}
+	return "/usr/bin/ntlm_auth"
+}
+
+// requireNonEmptyEnv returns the value of an environment variable that
+// must be set to something.
+func requireNonEmptyEnv(t *testing.T, name string) string {
+	t.Helper()
+	v := requireEnv(t, name)
+	if v == "" {
+		t.Fatalf("%s must not be empty", name)
+	}
+	return v
+}
+
 // requireEnv returns the value of an environment variable that must be
 // set, possibly to the empty string.
 func requireEnv(t *testing.T, name string) string {
@@ -195,4 +220,147 @@ func requireEnv(t *testing.T, name string) string {
 		t.Fatalf("%s is not set; run the test with \"make test-integration\"", name)
 	}
 	return v
+}
+
+// integrationHandshake runs a whole NTLM handshake of the given protocol
+// version against server.
+func integrationHandshake(t *testing.T, server *NTLMAuth, version ntlm.Version, user, password, domain string) *auth.NtlmResponse {
+	t.Helper()
+	client, err := ntlm.CreateClientSession(version, ntlm.ConnectionOrientedMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetUserInfo(user, password, domain)
+
+	negotiate, err := client.GenerateNegotiateMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := server.Authenticate(&auth.NtlmRequest{Session: t.Name(), NtlmMessage: base64.StdEncoding.EncodeToString(negotiate.Bytes())})
+	if err != nil {
+		t.Fatalf("negotiate failed: %s", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(res.NtlmMessage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge, err := ntlm.ParseChallengeMessage(raw)
+	if err != nil {
+		t.Fatalf("ntlm_auth returned an invalid CHALLENGE: %s", err)
+	}
+	if err := client.ProcessChallengeMessage(challenge); err != nil {
+		t.Fatal(err)
+	}
+	am, err := client.GenerateAuthenticateMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = server.Authenticate(&auth.NtlmRequest{Session: t.Name(), NtlmMessage: base64.StdEncoding.EncodeToString(am.Bytes())})
+	if err != nil {
+		t.Fatalf("authenticate failed: %s", err)
+	}
+	return res
+}
+
+// TestIntegrationWinbindAuthenticate takes the AUTHENTICATE message
+// through the real ntlm_auth and winbindd.
+func TestIntegrationWinbindAuthenticate(t *testing.T) {
+	netbiosName := requireNonEmptyEnv(t, "RDPGW_TEST_NETBIOS_NAME")
+	user := requireNonEmptyEnv(t, "RDPGW_TEST_USER")
+	password := requireNonEmptyEnv(t, "RDPGW_TEST_PASSWORD")
+	otherUser := requireNonEmptyEnv(t, "RDPGW_TEST_OTHER_USER")
+	otherPassword := requireNonEmptyEnv(t, "RDPGW_TEST_OTHER_PASSWORD")
+
+	cases := []struct {
+		name     string
+		version  ntlm.Version
+		required string // the user that RequireMembershipOf names
+		user     string
+		password string
+		wantUser string // "" means that the logon must be refused
+		wantLog  string
+	}{
+		{"valid", ntlm.Version2, user, user, password, user, ""},
+		{"wrong password", ntlm.Version2, user, user, password + "x", "", "rejected by winbind: NT_STATUS_"},
+		{"unknown user", ntlm.Version2, user, "nobody-" + user, password, "", "rejected by winbind: NT_STATUS_"},
+		// --require-membership-of also takes the SID of a user. A
+		// standalone Samba has no group to name, so the test requires
+		// the first user and logs on as the second. The case after it
+		// shows that the second user can log on when nothing but the
+		// required user differs.
+		{"not in the required group", ntlm.Version2, user, otherUser, otherPassword, "", "rejected by winbind: NT_STATUS_"},
+		{"same user, in the required group", ntlm.Version2, otherUser, otherUser, otherPassword, otherUser, ""},
+		// Samba accepts NTLMv1 here ("ntlm auth = ntlmv1-permitted" in
+		// smb.conf), so it is the backend that refuses it.
+		{"NTLMv1", ntlm.Version1, user, user, password, "", "rejected: NTLMv1 response"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+
+			b := &WinbindBackend{
+				NtlmAuthPath:        ntlmAuthPath(),
+				RequireMembershipOf: netbiosName + `\` + tc.required,
+				Timeout:             10 * time.Second,
+				AllowedDomains:      []string{netbiosName},
+			}
+			res := integrationHandshake(t, NewNTLMAuthWithBackend(b), tc.version, tc.user, tc.password, netbiosName)
+			t.Logf("log:\n%s", logged.String())
+
+			if tc.wantUser == "" {
+				if res.Authenticated || res.Username != "" {
+					t.Errorf("got authenticated=%v user=%q, want a refusal", res.Authenticated, res.Username)
+				}
+			} else if !res.Authenticated || res.Username != tc.wantUser {
+				t.Errorf("got authenticated=%v user=%q, want user %q", res.Authenticated, res.Username, tc.wantUser)
+			}
+			if !strings.Contains(logged.String(), tc.wantLog) {
+				t.Errorf("log does not contain %q", tc.wantLog)
+			}
+			waitFor(t, "ntlm_auth to exit", func() bool { return b.activeHelpers() == 0 })
+		})
+	}
+}
+
+// TestIntegrationCheckRequiredGroup runs the check of RequireMembershipOf
+// against the real wbinfo and winbindd.
+func TestIntegrationCheckRequiredGroup(t *testing.T) {
+	netbiosName := requireNonEmptyEnv(t, "RDPGW_TEST_NETBIOS_NAME")
+	user := requireNonEmptyEnv(t, "RDPGW_TEST_USER")
+
+	cases := []struct {
+		name    string
+		group   string
+		wantErr bool
+		wantLog string
+	}{
+		{"existing name", netbiosName + `\` + user, false, "is a user, not a group"},
+		{"well-known group SID", "S-1-5-32-545", false, "resolves to"},
+		{"no such name", netbiosName + `\no-such-group`, true, ""},
+		{"no such domain", `NOSUCHDOMAIN\group`, true, ""},
+		// For a SID, winbind answers the same whether the SID does not
+		// exist or no domain controller can be reached. A standalone
+		// server has no domain controller to settle it, so this is
+		// only a warning here.
+		{"no such SID", "S-1-5-21-1-2-3-9", false, "warning: cannot check RequireMembershipOf"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+
+			b := &WinbindBackend{NtlmAuthPath: ntlmAuthPath(), RequireMembershipOf: tc.group, Timeout: 10 * time.Second}
+			err := b.CheckRequiredGroup()
+			t.Logf("error: %v, log:\n%s", err, logged.String())
+			if (err != nil) != tc.wantErr {
+				t.Errorf("error = %v, wantErr = %v", err, tc.wantErr)
+			}
+			if !strings.Contains(logged.String(), tc.wantLog) {
+				t.Errorf("log does not contain %q", tc.wantLog)
+			}
+		})
+	}
 }
