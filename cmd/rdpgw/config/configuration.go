@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/security"
@@ -26,6 +27,8 @@ var knownDefaultSecrets = []string{
 	"thisisasessionkeyreplacethisnunu!",
 	"thisisasessionkeyreplacethisnunu",
 	"thisisasessionencryptionkey12345",
+	"prettypleasereplacemeinproductio",
+	"your-32-character-encryption-key",
 }
 
 func checkDefaultSecrets(c *Configuration) error {
@@ -222,61 +225,29 @@ func ToCamel(s string) string {
 
 var Conf Configuration
 
+// defaults are the values of options that are not set in the
+// configuration file or the environment.
+var defaults = map[string]interface{}{
+	"server.tls":                 "auto",
+	"server.port":                443,
+	"server.bindaddress":         "",
+	"server.sessionstore":        "cookie",
+	"server.hostselection":       "roundrobin",
+	"server.authentication":      "openid",
+	"server.authsocket":          "/tmp/rdpgw-auth.sock",
+	"server.basicauthtimeout":    5,
+	"client.networkautodetect":   1,
+	"client.bandwidthautodetect": 1,
+	"security.verifyclientip":    true,
+	"caps.tokenauth":             true,
+}
+
 func Load(configFile string) Configuration {
-
-	var k = koanf.New(".")
-
-	k.Load(confmap.Provider(map[string]interface{}{
-		"Server.Tls":                 "auto",
-		"Server.Port":                443,
-		"Server.BindAddress":         "",
-		"Server.SessionStore":        "cookie",
-		"Server.HostSelection":       "roundrobin",
-		"Server.Authentication":      "openid",
-		"Server.AuthSocket":          "/tmp/rdpgw-auth.sock",
-		"Server.BasicAuthTimeout":    5,
-		"Client.NetworkAutoDetect":   1,
-		"Client.BandwidthAutoDetect": 1,
-		"Security.VerifyClientIp":    true,
-		"Caps.TokenAuth":             true,
-	}, "."), nil)
-
-	if _, err := os.Stat(configFile); os.IsNotExist(err) {
-		log.Printf("Config file %s not found, using defaults and environment", configFile)
-	} else {
-		if err := k.Load(file.Provider(configFile), yaml.Parser()); err != nil {
-			log.Fatalf("Error loading config from file: %v", err)
-		}
-	}
-
-	if err := k.Load(env.ProviderWithValue("RDPGW_", ".", func(s string, v string) (string, interface{}) {
-		key := strings.Replace(strings.ToLower(strings.TrimPrefix(s, "RDPGW_")), "__", ".", -1)
-		key = ToCamel(key)
-
-		v = strings.Trim(v, " ")
-
-		// handle lists
-		if strings.Contains(v, " ") {
-			return key, strings.Split(v, " ")
-		}
-		return key, v
-
-	}), nil); err != nil {
-		log.Fatalf("Error loading config from environment: %v", err)
-	}
-
-	koanfTag := koanf.UnmarshalConf{Tag: "koanf"}
-	k.UnmarshalWithConf("Server", &Conf.Server, koanfTag)
-	k.UnmarshalWithConf("OpenId", &Conf.OpenId, koanfTag)
-	k.UnmarshalWithConf("Header", &Conf.Header, koanfTag)
-	k.UnmarshalWithConf("Caps", &Conf.Caps, koanfTag)
-	k.UnmarshalWithConf("Security", &Conf.Security, koanfTag)
-	k.UnmarshalWithConf("Client", &Conf.Client, koanfTag)
-	k.UnmarshalWithConf("Kerberos", &Conf.Kerberos, koanfTag)
-
-	if err := checkDefaultSecrets(&Conf); err != nil {
+	c, err := load(configFile)
+	if err != nil {
 		log.Fatalf("refusing to start: %s", err)
 	}
+	Conf = c
 
 	if len(Conf.Security.PAATokenEncryptionKey) != 32 {
 		Conf.Security.PAATokenEncryptionKey, _ = security.GenerateRandomString(32)
@@ -321,6 +292,10 @@ func Load(configFile string) Configuration {
 		log.Fatalf("openid is configured but tokenauth disabled")
 	}
 
+	if err := checkHeaderTokenAuth(&Conf); err != nil {
+		log.Fatalf("%s", err)
+	}
+
 	if Conf.Server.KerberosEnabled() && Conf.Kerberos.Keytab == "" {
 		log.Fatalf("kerberos is configured but no keytab was specified")
 	}
@@ -330,6 +305,95 @@ func Load(configFile string) Configuration {
 	}
 
 	return Conf
+}
+
+// load reads the defaults, the configuration file and the environment, in
+// that order, and decodes them. Option names are not case sensitive. It
+// returns an error when a value has the wrong type, when one source sets
+// an option under two spellings, or when a key is a published placeholder.
+func load(configFile string) (Configuration, error) {
+	var c Configuration
+	k := koanf.New(".")
+	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
+		return c, err
+	}
+
+	if _, err := os.Stat(configFile); os.IsNotExist(err) {
+		log.Printf("Config file %s not found, using defaults and environment", configFile)
+	} else {
+		f := koanf.New(".")
+		if err := f.Load(file.Provider(configFile), yaml.Parser()); err != nil {
+			return c, fmt.Errorf("loading config from file: %w", err)
+		}
+		if err := mergeLower(k, f, configFile); err != nil {
+			return c, err
+		}
+	}
+
+	e := koanf.New(".")
+	if err := e.Load(env.ProviderWithValue("RDPGW_", ".", func(s string, v string) (string, interface{}) {
+		key := strings.Replace(strings.ToLower(strings.TrimPrefix(s, "RDPGW_")), "__", ".", -1)
+		key = ToCamel(key)
+
+		v = strings.Trim(v, " ")
+
+		// handle lists
+		if strings.Contains(v, " ") {
+			return key, strings.Split(v, " ")
+		}
+		return key, v
+
+	}), nil); err != nil {
+		return c, fmt.Errorf("loading config from environment: %w", err)
+	}
+	if err := mergeLower(k, e, "the environment"); err != nil {
+		return c, err
+	}
+
+	koanfTag := koanf.UnmarshalConf{Tag: "koanf"}
+	sections := []struct {
+		name string
+		out  interface{}
+	}{
+		{"server", &c.Server},
+		{"openid", &c.OpenId},
+		{"header", &c.Header},
+		{"caps", &c.Caps},
+		{"security", &c.Security},
+		{"client", &c.Client},
+		{"kerberos", &c.Kerberos},
+	}
+	for _, sec := range sections {
+		if err := k.UnmarshalWithConf(sec.name, sec.out, koanfTag); err != nil {
+			return c, fmt.Errorf("%s: %w", sec.name, err)
+		}
+	}
+
+	if err := checkDefaultSecrets(&c); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+// mergeLower copies every option of src into k under its lower-case name,
+// so that each spelling of a name sets the same option. A source that
+// sets one option under two spellings is an error, because only one of
+// the two values could apply.
+func mergeLower(k *koanf.Koanf, src *koanf.Koanf, source string) error {
+	keys := src.Keys()
+	sort.Strings(keys)
+	seen := make(map[string]string, len(keys))
+	for _, key := range keys {
+		lower := strings.ToLower(key)
+		if first, ok := seen[lower]; ok {
+			return fmt.Errorf("%s sets %s twice, as %q and %q; keep one", source, lower, first, key)
+		}
+		seen[lower] = key
+		if err := k.Set(lower, src.Get(key)); err != nil {
+			return fmt.Errorf("%s: %s: %w", source, key, err)
+		}
+	}
+	return nil
 }
 
 // ParseGatewayAddress parses a gateway address given as a host, host:port
@@ -381,6 +445,19 @@ func familyGatewayAddress(key string, address string) (*url.URL, error) {
 		return nil, fmt.Errorf("server.%s: invalid gateway address %q", key, address)
 	}
 	return u, nil
+}
+
+// checkHeaderTokenAuth refuses header authentication as the only method
+// without Caps.TokenAuth. The proxy authenticates the web pages, and the
+// gateway endpoint then relies on the PAA token.
+func checkHeaderTokenAuth(c *Configuration) error {
+	s := &c.Server
+	if s.HeaderEnabled() && !c.Caps.TokenAuth &&
+		!s.KerberosEnabled() && !s.BasicAuthEnabled() && !s.NtlmEnabled() {
+		return fmt.Errorf("header authentication is configured but tokenauth disabled; " +
+			"enable caps.tokenauth or add kerberos, local or ntlm for the gateway")
+	}
+	return nil
 }
 
 func (s *ServerConfig) OpenIDEnabled() bool {

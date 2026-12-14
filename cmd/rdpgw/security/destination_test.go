@@ -2,6 +2,8 @@ package security
 
 import (
 	"context"
+	"net"
+	"strconv"
 	"testing"
 
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
@@ -25,6 +27,11 @@ func TestDestinationPolicy(t *testing.T) {
 		{"link-local metadata", DestinationPolicy{}, "169.254.169.254:3389", false},
 		{"unspecified", DestinationPolicy{}, "0.0.0.0:3389", false},
 		{"multicast", DestinationPolicy{}, "224.0.0.1:3389", false},
+		{"shared address space", DestinationPolicy{}, "100.64.0.1:3389", false},
+		{"shared address space end", DestinationPolicy{}, "100.127.255.254:3389", false},
+		{"just outside shared address space", DestinationPolicy{}, "100.128.0.1:3389", true},
+		{"nat64 of private", DestinationPolicy{}, "[64:ff9b::a00:1]:3389", false},
+		{"nat64 of public", DestinationPolicy{}, "[64:ff9b::cb00:710a]:3389", true},
 		{"bad port", DestinationPolicy{}, "203.0.113.10:rdp", false},
 		{"extra port allowed", NewDestinationPolicy([]int{3389, 5985}, false), "203.0.113.10:5985", true},
 		{"default port not implied", NewDestinationPolicy([]int{5985}, false), "203.0.113.10:3389", false},
@@ -102,5 +109,50 @@ func TestCheckSessionAnyAppliesDestinationPolicy(t *testing.T) {
 		if got, _ := CheckSession(CheckHost)(ctx, tc.host); got != tc.want {
 			t.Errorf("CheckSession(%q) = %t, want %t", tc.host, got, tc.want)
 		}
+	}
+}
+
+// Dial checks the address it connects to, after name resolution, and not
+// the name that Allow saw.
+func TestDestinationPolicyDial(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	port := l.Addr().(*net.TCPAddr).Port
+	ctx := context.Background()
+
+	public := NewDestinationPolicy([]int{port}, false)
+	for _, addr := range []string{
+		net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		net.JoinHostPort("localhost", strconv.Itoa(port)),
+	} {
+		if c, err := public.Dial(ctx, "tcp", addr); err == nil {
+			c.Close()
+			t.Errorf("Dial(%q) connected to a loopback address", addr)
+		}
+	}
+
+	private := NewDestinationPolicy([]int{port}, true)
+	c, err := private.Dial(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("Dial with private destinations allowed: %v", err)
+	}
+	c.Close()
+
+	otherPort := NewDestinationPolicy(nil, true)
+	if c, err := otherPort.Dial(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+		c.Close()
+		t.Errorf("Dial connected to port %d, which is not allowed", port)
 	}
 }

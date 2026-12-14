@@ -38,6 +38,9 @@ type Gateway struct {
 	// CheckHost verifies if the client is allowed to connect to the remote host
 	CheckHost CheckHostFunc
 
+	// Dial connects to the remote host. When nil, a plain TCP dial is used.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+
 	// RedirectFlags sets what devices the client is allowed to redirect to the remote host
 	RedirectFlags RedirectFlags
 
