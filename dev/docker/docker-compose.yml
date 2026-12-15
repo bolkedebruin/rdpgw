@@ -25,7 +25,8 @@ services:
         - --import-realm
         - --http-relative-path=/auth
       healthcheck:
-        test: ["CMD", "curl", "-f", "http://localhost:8080/auth"]
+        # the keycloak image has no curl or wget, so test the port with bash
+        test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8080"]
         interval: 10s
         timeout: 3s
         retries: 10
@@ -56,14 +57,8 @@ services:
          RDPGW_SERVER__GATEWAY_ADDRESS: localhost:9443
          RDPGW_SERVER__PORT: 9443
          RDPGW_SERVER__HOSTS: xrdp:3389
-         RDPGW_SERVER__ROUND_ROBIN: "false"
          RDPGW_OPEN_ID__PROVIDER_URL: "http://keycloak:8080/auth/realms/rdpgw"
          RDPGW_OPEN_ID__CLIENT_ID: rdpgw
          RDPGW_OPEN_ID__CLIENT_SECRET: 01cd304c-6f43-4480-9479-618eb6fd578f
          RDPGW_CLIENT__USERNAME_TEMPLATE: "{{ username }}"
          RDPGW_CAPS__TOKEN_AUTH: "true"
-       healthcheck:
-         test: ["CMD", "curl", "-f", "http://keycloak:8080"]
-         interval: 10s
-         timeout: 10s
-         retries: 10

@@ -1,0 +1,97 @@
+# Documentation site for rdpgw. Build: pip install -r docs/requirements.txt && mkdocs build --strict
+# Keep this file plain (theme features and Markdown extensions only, no plugins
+# beyond search) so that a move to Zensical or a Material fork stays cheap.
+site_name: rdpgw documentation
+site_description: Remote Desktop Gateway (RD Gateway) implementation in Go
+site_url: https://bolkedebruin.github.io/rdpgw/
+repo_url: https://github.com/bolkedebruin/rdpgw
+repo_name: bolkedebruin/rdpgw
+edit_uri: edit/master/docs/
+copyright: Copyright the rdpgw authors. Licensed under the Apache License 2.0.
+
+docs_dir: docs
+strict: true
+
+# README.md, CHANGELOG.md, UPGRADING.md, SECURITY.md and CONTRIBUTING.md live
+# outside docs_dir. Link to them with full GitHub URLs, not relative paths.
+exclude_docs: |
+  requirements.txt
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+  links:
+    not_found: warn
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - How-to guides:
+      - Authentication:
+          - OpenID Connect: openid-authentication.md
+          - Kerberos: kerberos-authentication.md
+          - NTLM: ntlm-authentication.md
+          - PAM (local users): pam-authentication.md
+          - Header (reverse proxy): header-authentication.md
+      - Microsoft Entra application proxy: ms-app-proxy-deployment.md
+      - Reverse proxy: reverse-proxy.md
+      - RDP file templates: rdp-file-templates.md
+  - Reference:
+      - Configuration: configuration.md
+      - Clients: clients.md
+      - Troubleshooting: troubleshooting.md
+  - Explanation:
+      - Architecture: architecture.md
+      - Security model: security-model.md
+  - Contributing:
+      - Documentation style: STYLE.md
+
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - content.tabs.link
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true

@@ -79,7 +79,7 @@ func (g *Gateway) HandleGatewayProtocol(w http.ResponseWriter, r *http.Request) 
 		}
 	} else {
 		t = x.(*Tunnel)
-		if !tunnelOwnerMatches(t, id) {
+		if !tunnelOwnerMatches(t, id, g.TokenAuth) {
 			log.Printf("rejecting reuse of Rdg-Connection-Id %q from a different identity", connId)
 			http.Error(w, "Tunnel is owned by a different session", http.StatusUnauthorized)
 			return
@@ -119,11 +119,15 @@ func (g *Gateway) HandleGatewayProtocol(w http.ResponseWriter, r *http.Request) 
 // identity making the current request. The Rdg-Connection-Id is a client-
 // chosen header that pairs the two halves of a session; without this check
 // any caller who learns or guesses one can attach to another user's tunnel.
-func tunnelOwnerMatches(t *Tunnel, id identity.Identity) bool {
+//
+// Both requests must come from the same client ip. They must also have the
+// same user name. With token auth, the gateway endpoint may have no HTTP
+// authentication (openid or header only); the user is then only known from
+// the PAA token, which the client sends later in the tunnel. In that case
+// two requests without a user name match on the client ip alone, and the
+// PAA token still authenticates the tunnel.
+func tunnelOwnerMatches(t *Tunnel, id identity.Identity, tokenAuth bool) bool {
 	if t == nil || t.User == nil || id == nil {
-		return false
-	}
-	if t.User.UserName() == "" || t.User.UserName() != id.UserName() {
 		return false
 	}
 	cachedIp, _ := t.User.GetAttribute(identity.AttrClientIp).(string)
@@ -133,7 +137,13 @@ func tunnelOwnerMatches(t *Tunnel, id identity.Identity) bool {
 	}
 	// Both halves of a session may leave a CGNAT pool from different
 	// addresses, so honour the configured client ip prefix here as well.
-	return clientip.Match(cachedIp, reqIp)
+	if !clientip.Match(cachedIp, reqIp) {
+		return false
+	}
+	if t.User.UserName() == "" && id.UserName() == "" {
+		return tokenAuth
+	}
+	return t.User.UserName() != "" && t.User.UserName() == id.UserName()
 }
 
 // headerHasToken reports whether the HTTP header named by name contains

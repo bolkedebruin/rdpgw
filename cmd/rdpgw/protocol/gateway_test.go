@@ -207,6 +207,42 @@ func TestTunnelOwnershipEnforced(t *testing.T) {
 	}
 }
 
+func TestTunnelOwnerMatches(t *testing.T) {
+	user := func(name, ip string) identity.Identity {
+		u := identity.NewUser()
+		u.SetUserName(name)
+		if ip != "" {
+			u.SetAttribute(identity.AttrClientIp, ip)
+		}
+		return u
+	}
+	cases := []struct {
+		name      string
+		cached    identity.Identity
+		req       identity.Identity
+		tokenAuth bool
+		want      bool
+	}{
+		{"same user and ip", user("alice", "192.0.2.1"), user("alice", "192.0.2.1"), false, true},
+		{"other user", user("alice", "192.0.2.1"), user("bob", "192.0.2.1"), true, false},
+		{"other ip", user("alice", "192.0.2.1"), user("alice", "192.0.2.2"), true, false},
+		{"no ip", user("alice", ""), user("alice", ""), true, false},
+		{"no user names, token auth", user("", "192.0.2.1"), user("", "192.0.2.1"), true, true},
+		{"no user names, no token auth", user("", "192.0.2.1"), user("", "192.0.2.1"), false, false},
+		{"no user names, other ip", user("", "192.0.2.1"), user("", "192.0.2.2"), true, false},
+		{"named tunnel, request without name", user("alice", "192.0.2.1"), user("", "192.0.2.1"), true, false},
+		{"tunnel without name, named request", user("", "192.0.2.1"), user("alice", "192.0.2.1"), true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tunnelOwnerMatches(&Tunnel{User: tc.cached}, tc.req, tc.tokenAuth)
+			if got != tc.want {
+				t.Errorf("tunnelOwnerMatches = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestTunnelOwnerMatchesClientIPPrefix asserts that the two halves of a
 // session are paired by exact client ip by default and by network prefix when
 // one is configured, since both halves can leave a CGNAT pool from different
@@ -240,7 +276,7 @@ func TestTunnelOwnerMatchesClientIPPrefix(t *testing.T) {
 			req.SetUserName(tc.reqUser)
 			req.SetAttribute(identity.AttrClientIp, tc.reqIp)
 
-			if got := tunnelOwnerMatches(&Tunnel{User: owner}, req); got != tc.wantMatch {
+			if got := tunnelOwnerMatches(&Tunnel{User: owner}, req, false); got != tc.wantMatch {
 				t.Errorf("tunnelOwnerMatches = %v, want %v", got, tc.wantMatch)
 			}
 		})

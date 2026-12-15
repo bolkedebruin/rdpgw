@@ -1,259 +1,258 @@
-# PAM/Local Authentication
+# Configure PAM (local) authentication
 
-![PAM](images/flow-pam.svg)
+With PAM authentication, the client signs in to the gateway with HTTP Basic authentication (a user name and a password).
+rdpgw sends the user name and the password to the helper program rdpgw-auth.
+rdpgw-auth verifies them with PAM (Pluggable Authentication Modules).
+PAM can use local accounts, LDAP, SSSD, Winbind or other modules.
 
-RDPGW supports PAM (Pluggable Authentication Modules) for authentication against local accounts, LDAP, Active Directory, and other PAM-supported systems.
+The value in `Server.Authentication` is `local`. The value `basic` has the same effect.
 
-## Important Notes
+Use this mode when your users have accounts that PAM on the gateway host can verify, and your clients support Basic authentication.
+Most clients do not:
 
-**⚠️ Client Limitation**: The default Windows client `mstsc` does not support basic authentication. Use alternative clients or switch to OpenID Connect, Kerberos, or NTLM authentication.
+- The Windows Remote Desktop client (mstsc) does not support Basic authentication.
+    Clients that use the mstsc component, for example RDCMan and mRemoteNG, also do not.
+- Clients that use FreeRDP, for example Remmina and KRDC, do not send Basic credentials to a gateway.
+- The Windows App on macOS supports Basic authentication.
 
-**⚠️ Container Considerations**: Using PAM for passwd authentication within containers is not recommended. Use OpenID Connect or Kerberos instead. For LDAP/AD authentication, PAM works well in containers.
+See [issue #205](https://github.com/bolkedebruin/rdpgw/issues/205) and the [clients reference](clients.md).
+For mstsc, use [OpenID Connect](openid-authentication.md) or [Kerberos](kerberos-authentication.md).
 
-## Architecture
+## Prerequisites
 
-PAM authentication uses a privilege separation model with the `rdpgw-auth` helper program:
+- A DNS name for the gateway, and a TLS certificate for that name.
+    rdpgw does not start with `local` and `Server.Tls: disable`, because the client sends the password.
+- The `rdpgw-auth` program on the gateway host.
+- The PAM modules for your account source, for example `pam_unix`, `pam_sss` or `pam_winbind`.
+- The privileges that the PAM modules need. `pam_unix` can verify the password of another user only when it runs as root.
 
-- `rdpgw` - Main gateway (runs as unprivileged user)
-- `rdpgw-auth` - Authentication helper (runs as root or setuid)
-- Communication via Unix socket
+## Components
 
-## Configuration
+![PAM components: client, rdpgw, rdpgw-auth, PAM, passwd or LDAP](images/flow.svg)
 
-### 1. PAM Service Configuration
+rdpgw does not need privileges. It sends the credentials over a Unix socket to rdpgw-auth.
+rdpgw-auth runs with the privileges that the PAM modules need.
 
-Create `/etc/pam.d/rdpgw` for the authentication service:
+## Authentication flow
 
-**Local passwd authentication:**
-```plaintext
-auth required pam_unix.so
+![PAM authentication flow](images/flow-pam.svg)
+
+1. The client sends a request to the gateway. rdpgw answers with `401 Unauthorized` and `WWW-Authenticate: Basic`.
+2. The client sends the request again with the user name and the password (Authentication).
+3. rdpgw sends the user name and the password to rdpgw-auth over the socket.
+4. rdpgw-auth runs the PAM `auth` and `account` steps of the PAM service `rdpgw`.
+5. If PAM accepts the user, rdpgw connects the client to the RDP host (connect).
+
+## Configure PAM
+
+Create the file `/etc/pam.d/rdpgw`. The file name is the PAM service name. To use a different name, start rdpgw-auth with `-n <name>`.
+
+Local accounts (`/etc/shadow`). rdpgw-auth must run as root:
+
+```text
+auth    required pam_unix.so
 account required pam_unix.so
 ```
 
-**LDAP authentication:**
-```plaintext
-auth required pam_ldap.so
-account required pam_ldap.so
+SSSD (LDAP, Active Directory or FreeIPA):
+
+```text
+auth    required pam_sss.so
+account required pam_sss.so
 ```
 
-**Active Directory (via Winbind):**
-```plaintext
-auth sufficient pam_winbind.so
-account sufficient pam_winbind.so
+Active Directory through Winbind:
+
+```text
+auth    required pam_winbind.so
+account required pam_winbind.so
 ```
 
-### 2. Gateway Configuration
+To add a one-time password, put a module such as `pam_oath` before the password module.
+The client sends one password field only. Read the module documentation to find how it handles one field.
 
-```yaml
-Server:
-  Authentication:
-    - local
-  AuthSocket: /tmp/rdpgw-auth.sock
-  BasicAuthTimeout: 5  # seconds
-Caps:
-  TokenAuth: false
-```
+Configure the module itself (for example `sssd.conf` or `smb.conf`) as its documentation tells you.
 
-### 3. Start Authentication Helper
+## Configure rdpgw-auth
 
-Run the `rdpgw-auth` helper program:
+1. Start rdpgw-auth:
 
-```bash
-# Basic usage
-./rdpgw-auth -n rdpgw -s /tmp/rdpgw-auth.sock
+    ```bash
+    rdpgw-auth -n rdpgw -s /run/rdpgw/rdpgw-auth.sock --allow-gid 990
+    ```
 
-# With custom PAM service name
-./rdpgw-auth -n custom-service -s /tmp/rdpgw-auth.sock
+    - `-n`: the PAM service name. The default is `rdpgw`.
+    - `-s`: the socket path. The default is `/tmp/rdpgw-auth.sock`.
+    - `--allow-gid`, `--allow-uid`: see [Allow rdpgw to use the socket](#allow-rdpgw-to-use-the-socket).
 
-# Run as systemd service
-systemctl start rdpgw-auth
-```
+2. To start rdpgw-auth with systemd, create `/etc/systemd/system/rdpgw-auth.service`:
 
-### 4. Allow the gateway process to call the socket
+    ```ini
+    [Unit]
+    Description=rdpgw-auth
+    After=network.target
 
-`rdpgw-auth` only accepts connections from its own UID by default. If
-the rdpgw process runs as a different user, list its UID (or a shared
-GID) explicitly:
+    [Service]
+    # root is necessary only for pam_unix with local accounts.
+    User=root
+    Group=rdpgw
+    RuntimeDirectory=rdpgw
+    RuntimeDirectoryMode=0750
+    ExecStart=/usr/local/bin/rdpgw-auth -n rdpgw -s /run/rdpgw/rdpgw-auth.sock --allow-gid 990
+    Restart=always
 
-```bash
-# rdpgw runs as UID 1001
-./rdpgw-auth -s /tmp/rdpgw-auth.sock --allow-uid 1001
+    [Install]
+    WantedBy=multi-user.target
+    ```
 
-# rdpgw and rdpgw-auth share group 'rdpgw' (GID 1100)
-./rdpgw-auth -s /tmp/rdpgw-auth.sock --allow-gid 1100
-```
+    Replace `990` with the GID of the group `rdpgw`. To find it, run `getent group rdpgw`.
+3. Start the service:
 
-The socket itself is created with mode `0660`, so listing a shared GID
-on the daemon is the typical privilege-separated deployment.
+    ```bash
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now rdpgw-auth
+    ```
 
-## Authentication Flow
+### Allow rdpgw to use the socket
 
-1. Client connects to gateway with username/password
-2. Gateway forwards credentials to `rdpgw-auth` via socket
-3. `rdpgw-auth` validates credentials using PAM
-4. Gateway generates session tokens on successful authentication
-5. Client connects directly using authenticated session
+rdpgw-auth accepts a connection on the socket only from these processes:
 
-## PAM Module Examples
+- A process with the same UID as rdpgw-auth.
+- A process with a UID that you give with `--allow-uid`.
+- A process with a primary GID that you give with `--allow-gid`.
 
-### LDAP Integration
+rdpgw-auth makes the socket with mode `0660`. The rdpgw process must also have file access to the socket.
+For this, give rdpgw-auth and rdpgw the same group, and allow that group with `--allow-gid`.
 
-Install and configure LDAP PAM module:
+You can give `--allow-uid` and `--allow-gid` more than one time.
 
-```bash
-# Install LDAP PAM module
-sudo apt-get install libpam-ldap
+## Configure rdpgw
 
-# Configure /etc/pam_ldap.conf
-host ldap.example.com
-base dc=example,dc=com
-binddn cn=readonly,dc=example,dc=com
-bindpw secret
-```
+1. Copy [examples/rdpgw-local.yaml](https://github.com/bolkedebruin/rdpgw/blob/master/examples/rdpgw-local.yaml) to `rdpgw.yaml`.
+    Set `AuthSocket` to the socket path of rdpgw-auth. The minimum configuration is:
 
-### Active Directory Integration
+    ```yaml
+    Server:
+      Authentication:
+        - local
+      GatewayAddress: gateway.example.com
+      CertFile: /etc/rdpgw/gateway.crt
+      KeyFile: /etc/rdpgw/gateway.key
+      Hosts:
+        - rdp-host.example.com:3389
+      AuthSocket: /run/rdpgw/rdpgw-auth.sock
+    Caps:
+      TokenAuth: false
+    ```
 
-Configure Winbind PAM module:
+2. Set [`Server.AuthSocket`](configuration.md#serverauthsocket) to the socket path of rdpgw-auth (`-s`).
+3. Optional: set [`Server.BasicAuthTimeout`](configuration.md#serverbasicauthtimeout).
+    It is the time in seconds that rdpgw waits for rdpgw-auth. The default is 5.
+4. Set [`Caps.TokenAuth`](configuration.md#capstokenauth) to `false`. Its default value is `true`.
+5. Put the RDP hosts in [`Server.Hosts`](configuration.md#serverhosts).
+    Use the host name and the port, for example `rdp-host.example.com:3389`.
+    The client sends the host name and the port, and rdpgw compares the full value.
+6. Run rdpgw with `rdpgw` as its primary group, for example with `Group=rdpgw` in its systemd unit. Then start it.
 
-```bash
-# Install Winbind
-sudo apt-get install winbind libpam-winbind
+### Run rdpgw in a container
 
-# Configure /etc/samba/smb.conf
-[global]
-security = ads
-realm = EXAMPLE.COM
-workgroup = EXAMPLE
-```
+The container image runs rdpgw and rdpgw-auth as UID 1001.
+The image has no accounts for your users, and `pam_unix` cannot read `/etc/shadow` as UID 1001.
+Thus rdpgw-auth in the image cannot verify the passwords of your users.
 
-### Two-Factor Authentication
+Run rdpgw-auth on the host, and give the socket directory to the container:
 
-Integrate with TOTP/HOTP using pam_oath:
+1. Start rdpgw-auth on the host, as in [Configure rdpgw-auth](#configure-rdpgw-auth).
+2. Mount the socket directory into the container, for example `-v /run/rdpgw:/run/rdpgw`.
+    Mount the directory, not the socket file. rdpgw-auth deletes the socket file and makes a new one when it starts.
+3. Run the container with the group of the socket, for example `--user 1001:990`.
+4. Set `Server.AuthSocket` to `/run/rdpgw/rdpgw-auth.sock`.
+5. Do not set the environment variable `RDPGW_SERVER__AUTHENTICATION=local`.
+    With this variable, the image starts its own rdpgw-auth.
+    Set `Authentication: local` in `rdpgw.yaml` instead.
 
-```plaintext
-auth required pam_oath.so usersfile=/etc/users.oath
-auth required pam_unix.so
-account required pam_unix.so
-```
+With rootless podman, rdpgw-auth sees the UID and GID that podman maps on the host.
+If rdpgw-auth logs `rejecting connection from uid=`, the log line shows the values that it sees.
 
-## Container Deployment
+## Verify
 
-### Option 1: External Helper
+1. Make sure that PAM accepts a user. Run this command as the user that runs rdpgw-auth:
 
-Run `rdpgw-auth` on the host and mount socket:
+    ```bash
+    pamtester rdpgw alice authenticate acct_mgmt
+    ```
 
-```yaml
-# docker-compose.yml
-services:
-  rdpgw:
-    image: rdpgw
-    volumes:
-      - /tmp/rdpgw-auth.sock:/tmp/rdpgw-auth.sock
-```
+2. Start rdpgw-auth. Make sure that its log contains this line:
 
-### Option 2: Privileged Container
+    ```text
+    Starting auth server on /run/rdpgw/rdpgw-auth.sock
+    ```
 
-Mount PAM configuration and user databases:
+3. Start rdpgw. Make sure that its log contains this line:
 
-```yaml
-services:
-  rdpgw:
-    image: rdpgw
-    privileged: true
-    volumes:
-      - /etc/passwd:/etc/passwd:ro
-      - /etc/shadow:/etc/shadow:ro
-      - /etc/pam.d:/etc/pam.d:ro
-```
+    ```text
+    enabling basic authentication
+    ```
 
-## Systemd Service
+4. Connect with a client. The rdpgw-auth log shows `User: alice authenticated`.
+    The rdpgw log shows these lines:
 
-Create `/etc/systemd/system/rdpgw-auth.service`:
+    ```text
+    User alice authenticated
+    Establishing connection to RDP server: rdp-host.example.com:3389
+    Connection established
+    ```
 
-```ini
-[Unit]
-Description=RDPGW Authentication Helper
-After=network.target
+## Troubleshoot
 
-[Service]
-Type=simple
-User=root
-ExecStart=/usr/local/bin/rdpgw-auth -n rdpgw -s /tmp/rdpgw-auth.sock
-Restart=always
-RestartSec=5
+For more entries and for the data to collect, see [troubleshooting](troubleshooting.md).
+rdpgw and rdpgw-auth have no debug or verbose option. They always write their log to standard error.
 
-[Install]
-WantedBy=multi-user.target
-```
+### `basicauth=local and tls=disable are mutually exclusive`
 
-Enable and start the service:
+rdpgw does not send passwords over a connection without TLS.
+Set `Server.Tls` to `auto`, and give rdpgw a certificate.
 
-```bash
-sudo systemctl enable rdpgw-auth
-sudo systemctl start rdpgw-auth
-```
+### `Cannot reach authentication provider` or `Error talking to authentication provider`
 
-## Compatible Clients
+rdpgw cannot use the socket of rdpgw-auth.
 
-Since `mstsc` doesn't support basic authentication, use these alternatives:
+1. Make sure that rdpgw-auth runs.
+2. Make sure that `Server.AuthSocket` and the `-s` option of rdpgw-auth have the same path.
+3. Look in the rdpgw-auth log for `rejecting connection from uid=`.
+    If you find it, add the UID or GID of rdpgw with `--allow-uid` or `--allow-gid`.
+4. Make sure that rdpgw has file access to the socket and its directory.
 
-### Windows
-- **Remote Desktop Connection Manager** (RDCMan)
-- **mRemoteNG**
-- **Royal TS/TSX**
+### `Authentication for user: ... failed due to: ...`
 
-### Linux
-- **Remmina**
-- **FreeRDP** (with basic auth support)
-- **KRDC**
+PAM refused the password. Test the PAM configuration with `pamtester`.
+If you use `pam_unix`, make sure that rdpgw-auth runs as root.
 
-### macOS
-- **Microsoft Remote Desktop** (from App Store)
-- **Royal TSX**
+### `Account authorization for user: ... failed due to ...`
 
-## Security Considerations
+The password is correct, but the PAM `account` step refused the user.
+For example, the account is locked or expired.
 
-- Run `rdpgw-auth` with minimal privileges
-- Secure the Unix socket with appropriate permissions
-- Use strong PAM configurations (account lockout, password complexity)
-- Enable logging for authentication events
-- Consider rate limiting for brute force protection
-- Use encrypted connections (TLS) for the gateway
+### The client asks for the password again and again
 
-## Troubleshooting
+PAM refused the password, or the client does not support Basic authentication.
 
-### Common Issues
+1. Look in the rdpgw-auth log for `Authentication for user:` or `Account authorization for user:`.
+2. If the log has no entry for the user, see the client list at the top of this page.
 
-1. **Socket Permission Denied**: Check socket permissions and ownership
-2. **PAM Authentication Failed**: Verify PAM configuration and user credentials
-3. **Helper Not Running**: Ensure `rdpgw-auth` is running and accessible
+## Security notes
 
-### Debug Commands
+- rdpgw-auth answers the question "is this password correct?" for every account that PAM knows.
+    Allow only the rdpgw user or group on the socket.
+- Every user that PAM accepts can connect to every host in `Server.Hosts`.
+    To limit the users, use the PAM `account` step, for example `pam_succeed_if` or `pam_access`.
+- To lock accounts after failed sign-in attempts, use a PAM module, for example `pam_faillock`.
+- Run rdpgw-auth as root only when a PAM module needs it.
 
-```bash
-# Test PAM configuration
-pamtester rdpgw username authenticate
+For the full trust model, see the [security model](security-model.md).
 
-# Check socket
-ls -la /tmp/rdpgw-auth.sock
+## Related pages
 
-# Verify helper process
-ps aux | grep rdpgw-auth
-
-# Test authentication manually
-echo "username:password" | nc -U /tmp/rdpgw-auth.sock
-```
-
-### Log Analysis
-
-Enable PAM logging in `/etc/rsyslog.conf`:
-
-```plaintext
-auth,authpriv.*                 /var/log/auth.log
-```
-
-Monitor authentication attempts:
-
-```bash
-tail -f /var/log/auth.log | grep rdpgw
-```
+- [NTLM authentication](ntlm-authentication.md), which uses the same rdpgw-auth program
+- [Clients reference](clients.md)
+- [Configuration reference](configuration.md)

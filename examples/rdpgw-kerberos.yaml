@@ -1,0 +1,29 @@
+# rdpgw with Kerberos (SPNEGO) and the KDC proxy.
+# Clients sign in with their Kerberos credentials and connect directly to
+# the gateway. No RDP file download is necessary.
+# Guide: docs/kerberos-authentication.md
+# All keys: docs/configuration.md
+Server:
+  Authentication:
+    - kerberos
+  # The host name of the gateway. The service principal in the keytab
+  # must be HTTP/<this name>.
+  GatewayAddress: gateway.example.com
+  # TLS certificate and key in PEM format. The certificate must match
+  # GatewayAddress.
+  CertFile: /etc/rdpgw/gateway.crt
+  KeyFile: /etc/rdpgw/gateway.key
+  # The RDP hosts that users can connect to. Clients must ask for one of
+  # these names exactly, including the port.
+  Hosts:
+    - rdp-host.example.com:3389
+Kerberos:
+  # Keytab with the HTTP/gateway.example.com service principal.
+  # Only the user that runs rdpgw must be able to read it.
+  Keytab: /etc/rdpgw/rdpgw.keytab
+  # krb5.conf that the KDC proxy uses to find the KDC of the realm.
+  Krb5Conf: /etc/krb5.conf
+Caps:
+  # Kerberos clients do not send a gateway token. Token authentication
+  # must be off.
+  TokenAuth: false

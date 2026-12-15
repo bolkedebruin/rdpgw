@@ -9,13 +9,26 @@ import (
 	"os"
 )
 
+// Configuration is the configuration of rdpgw-auth.
 type Configuration struct {
-	Users    []UserConfig   `koanf:"users"`
+	// Users is the list of users for NTLM authentication. rdpgw-auth does
+	// not use this list for PAM (local) authentication.
+	Users []UserConfig `koanf:"users"`
 }
 
+// UserConfig holds the user name and the password of one user for NTLM
+// authentication.
+//
+// Security: the file holds the passwords in plain text. Only the user that
+// runs rdpgw-auth must be able to read it.
 type UserConfig struct {
-	Username             string   `koanf:"username"`
-	Password             string   `koanf:"password"`
+	// Username is the user name. rdpgw-auth compares it with the user name
+	// that the client sends, case-sensitive. It ignores the domain that the
+	// client sends.
+	Username string `koanf:"username"`
+	// Password is the password of the user, in plain text. rdpgw-auth
+	// refuses a user with an empty password.
+	Password string `koanf:"password"`
 }
 
 var Conf Configuration

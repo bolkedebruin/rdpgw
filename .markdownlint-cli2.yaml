@@ -1,0 +1,42 @@
+# markdownlint-cli2 configuration. Run: npx markdownlint-cli2
+# Rules: https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md
+# Keep this list short. Turn a rule off only when it gives noise, not signal.
+config:
+  default: true
+  # Long lines are fine. One sentence per line makes diffs easy to review.
+  MD013: false
+  # The same heading text is fine under different parents (CHANGELOG "### Added").
+  MD024:
+    siblings_only: true
+  # Inline HTML: allow only the elements that the docs use.
+  MD033:
+    allowed_elements: [br, details, summary, img, kbd, sup, sub, a, p, picture, source]
+  # A fenced block without a language is fine for log output and RDP files.
+  MD040: false
+  # Templates (for example .github/pull_request_template.md) do not start with a heading.
+  MD041: false
+  # Use "#" headings.
+  MD003:
+    style: atx
+  # Use fenced code blocks, as MkDocs and GitHub both render them.
+  MD046:
+    style: fenced
+  # Use one list marker and one bold style in each file.
+  MD004:
+    style: consistent
+  MD050:
+    style: consistent
+  # MkDocs (Python-Markdown) needs 4 spaces to nest a list. 2 spaces flatten it.
+  MD007:
+    indent: 4
+  # Table pipe alignment is not worth the diff noise.
+  MD060: false
+
+globs:
+  - "**/*.md"
+
+ignores:
+  - "site/**"
+  - "node_modules/**"
+  - "vendor/**"
+  - "**/testdata/**"
