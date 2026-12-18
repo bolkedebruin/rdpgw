@@ -22,14 +22,17 @@ import (
 // NT hash; the host only has to be joined to the Active Directory domain.
 //
 // One ntlm_auth process is spawned per handshake and terminated as soon
-// as the handshake finishes, fails or is evicted from the session cache.
-// At most MaxHelpers processes run at the same time; a NEGOTIATE that
-// arrives while all of them are in use fails at once.
+// as the handshake finishes, fails, expires or is dropped because the
+// client's connection closed. At most MaxHelpers processes run at the
+// same time; a NEGOTIATE that arrives while all of them are in use fails
+// at once.
 //
-// Anonymous logons and machine accounts are rejected: before the
-// AUTHENTICATE message is passed on, and again on the name winbind
-// reports, since winbind may read the message differently than this
-// backend does.
+// Anonymous and NTLMv1 logons are rejected before the AUTHENTICATE
+// message is passed on. Machine accounts are rejected on the name winbind
+// reports for the authenticated user, which is the check that counts:
+// winbind may read the user name in the message differently than this
+// backend does. A user name that plainly ends in "$" is rejected before
+// the message is passed on, only to save the round trip.
 type WinbindBackend struct {
 	// NtlmAuthPath is the ntlm_auth binary, e.g. /usr/bin/ntlm_auth.
 	NtlmAuthPath string
