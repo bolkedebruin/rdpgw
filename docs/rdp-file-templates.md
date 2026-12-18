@@ -49,6 +49,24 @@ rdpgw reads the template file again for each download. After the first restart, 
     For example, rdpgw does not write `screen mode id:i:2`, because 2 is the default.
 - Without a template, the RDP file contains only the settings that rdpgw always sets.
 
+### GNOME Remote Desktop remote login
+
+GNOME Remote Desktop can redirect the RDP connection after sign-in at the GDM login screen.
+Some clients need `use redirection server name:i:1` in the RDP file to follow this redirection.
+This setting is known to rdpgw and is kept when you put it in the template:
+
+```text
+use redirection server name:i:1
+```
+
+rdpgw does not write this setting by default. You can also let users enable it with a URL parameter.
+Add `use redirection server name` to [`Client.RdpOverridableKeys`](configuration.md#clientrdpoverridablekeys),
+then use `/connect?useredirectionservername=1`.
+
+The redirected connection still goes through rdpgw. With token authentication, the token is bound to
+the exact destination host and port. A redirect to a different host or port is refused, including
+when the redirect names the same machine differently, for example by IP address instead of host name.
+
 ### Settings that rdpgw always sets
 
 rdpgw writes these settings into each file. It replaces the values from the template.

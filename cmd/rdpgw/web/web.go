@@ -410,8 +410,17 @@ func (h *Handler) getHost(ctx context.Context, u *url.URL) (string, error) {
 		if !ok {
 			return "", errors.New("invalid query parameter")
 		}
+		var username string
+		if id := identity.FromCtx(ctx); id != nil {
+			username = id.UserName()
+		}
 		for _, check := range h.hosts {
+			// the web interface sends the entry as configured
 			if check == hosts[0] {
+				return hosts[0], nil
+			}
+			// other callers send it with the username filled in
+			if username != "" && strings.Replace(check, "{{ preferred_username }}", username, 1) == hosts[0] {
 				return hosts[0], nil
 			}
 		}
