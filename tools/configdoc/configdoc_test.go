@@ -221,3 +221,72 @@ func TestYAMLSpelling(t *testing.T) {
 		}
 	}
 }
+
+// TestNestedStruct checks that the fields of a struct in a section become
+// keys with a longer path, and that a default can be a string constant.
+func TestNestedStruct(t *testing.T) {
+	const src = `package config
+
+const modeFile = "file"
+
+type Configuration struct {
+	// Auth has the settings for authentication.
+	Auth AuthConfig ` + "`koanf:\"auth\"`" + `
+}
+
+type AuthConfig struct {
+	// Mode selects the mode.
+	Mode string ` + "`koanf:\"mode\"`" + `
+	// Helper has the settings of the helper.
+	Helper HelperConfig ` + "`koanf:\"helper\"`" + `
+}
+
+type HelperConfig struct {
+	// Path is the path of the helper.
+	Path string ` + "`koanf:\"path\"`" + `
+	// Timeout is the time in seconds.
+	Timeout int ` + "`koanf:\"timeout\"`" + `
+}
+
+func load() {
+	k.Load(confmap.Provider(map[string]interface{}{
+		"Auth.Mode":           modeFile,
+		"Auth.Helper.Path":    "/usr/bin/helper",
+		"Auth.Helper.Timeout": 4,
+	}, "."), nil)
+	k.UnmarshalWithConf("Auth", &c.Auth, tag)
+}
+`
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "configuration.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readConfig(root, "configuration.go", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Sections) != 1 {
+		t.Fatalf("got %d sections, want 1", len(p.Sections))
+	}
+	type want struct{ path, def string }
+	wants := []want{
+		{"Auth.Mode", `"file"`},
+		{"Auth.Helper.Path", `"/usr/bin/helper"`},
+		{"Auth.Helper.Timeout", "4"},
+	}
+	keys := p.Sections[0].Keys
+	if len(keys) != len(wants) {
+		t.Fatalf("got %d keys, want %d: %+v", len(keys), len(wants), keys)
+	}
+	for i, w := range wants {
+		if keys[i].Path != w.path || !keys[i].HasDef || keys[i].Default != w.def {
+			t.Errorf("key %d: got path %q, default %q (%v), want %q, %q", i, keys[i].Path, keys[i].Default, keys[i].HasDef, w.path, w.def)
+		}
+	}
+	if len(p.UnusedDefaults) != 0 {
+		t.Errorf("unused defaults: %v", p.UnusedDefaults)
+	}
+	if got := anchor("Auth.Helper.Path"); got != "authhelperpath" {
+		t.Errorf("anchor = %q", got)
+	}
+}
