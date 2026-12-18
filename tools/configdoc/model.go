@@ -345,6 +345,7 @@ func readConfig(root, rel, name string) (program, error) {
 		lowerDefaults[strings.ToLower(k)] = v
 	}
 	p.EnvPrefix = li.envPrefix
+	consts := stringConsts(f)
 	p.Placeholders = readStringSlice(f, "knownDefaultSecrets")
 
 	usedDefaults := map[string]bool{}
@@ -371,55 +372,84 @@ func readConfig(root, rel, name string) (program, error) {
 				return p, fmt.Errorf("%s: type %s not found", rel, id.Name)
 			}
 			sec.Doc = sectionDoc(fld.Doc, typeDocs[id.Name], id.Name, secName, sec.List)
-			for _, sf := range st.Fields.List {
-				if len(sf.Names) == 0 {
-					return p, fmt.Errorf("%s: embedded field in %s is not supported", rel, id.Name)
-				}
-				goType := typeString(sf.Type)
-				ht, err := humanType(goType)
-				if err != nil {
-					return p, fmt.Errorf("%s: %s.%s: %w", rel, id.Name, sf.Names[0].Name, err)
-				}
-				if sf.Tag == nil {
-					return p, fmt.Errorf("%s: %s.%s has no koanf tag", rel, id.Name, sf.Names[0].Name)
-				}
-				tagv, _ := strconv.Unquote(sf.Tag.Value)
-				tag := reflect.StructTag(tagv).Get("koanf")
-				def, req := directives(sf.Doc)
-				doc := ""
-				if sf.Doc != nil {
-					doc = sf.Doc.Text()
-				}
-				for _, n := range sf.Names {
-					if !strings.EqualFold(tag, n.Name) {
-						return p, fmt.Errorf("%s: %s.%s: koanf tag %q differs from the field name; configdoc documents the field name", rel, id.Name, n.Name, tag)
+			// addKeys adds the keys of the struct st. prefix is the path of
+			// the struct below the section, with a dot at its end: empty
+			// for the section itself, "Helper." for a struct Helper in it.
+			var addKeys func(st *ast.StructType, typeName, prefix string) error
+			addKeys = func(st *ast.StructType, typeName, prefix string) error {
+				for _, sf := range st.Fields.List {
+					if len(sf.Names) == 0 {
+						return fmt.Errorf("%s: embedded field in %s is not supported", rel, typeName)
 					}
-					k := key{
-						Field:    n.Name,
-						Section:  secName,
-						GoType:   goType,
-						Type:     ht,
-						DefNote:  def,
-						Required: req,
-						Doc:      doc,
+					if sf.Tag == nil {
+						return fmt.Errorf("%s: %s.%s has no koanf tag", rel, typeName, sf.Names[0].Name)
 					}
-					if sec.List {
-						k.Path = secName + "[]." + n.Name
-					} else {
-						k.Path = secName + "." + n.Name
-						if v, ok := lowerDefaults[strings.ToLower(k.Path)]; ok {
-							k.Default, k.HasDef = v, true
-							usedDefaults[strings.ToLower(k.Path)] = true
-						}
-						if p.EnvPrefix != "" {
-							k.Env = p.EnvPrefix + envWords(secName) + "__" + envWords(n.Name)
+					tagv, _ := strconv.Unquote(sf.Tag.Value)
+					tag := reflect.StructTag(tagv).Get("koanf")
+					for _, n := range sf.Names {
+						if !strings.EqualFold(tag, n.Name) {
+							return fmt.Errorf("%s: %s.%s: koanf tag %q differs from the field name; configdoc documents the field name", rel, typeName, n.Name, tag)
 						}
 					}
-					if strings.TrimSpace(doc) == "" {
-						return p, fmt.Errorf("%s: %s has no doc comment", rel, k.Path)
+					goType := typeString(sf.Type)
+					// A struct of this package in a section: its fields are
+					// keys with a longer path, such as Auth.Helper.Timeout.
+					if nested, ok := types[goType]; ok {
+						if sec.List || p.EnvPrefix != "" {
+							return fmt.Errorf("%s: %s.%s: configdoc supports a struct in a section only without a list and without environment variables", rel, typeName, sf.Names[0].Name)
+						}
+						for _, n := range sf.Names {
+							if err := addKeys(nested, goType, prefix+n.Name+"."); err != nil {
+								return err
+							}
+						}
+						continue
 					}
-					sec.Keys = append(sec.Keys, k)
+					ht, err := humanType(goType)
+					if err != nil {
+						return fmt.Errorf("%s: %s.%s: %w", rel, typeName, sf.Names[0].Name, err)
+					}
+					def, req := directives(sf.Doc)
+					doc := ""
+					if sf.Doc != nil {
+						doc = sf.Doc.Text()
+					}
+					for _, n := range sf.Names {
+						k := key{
+							Field:    n.Name,
+							Section:  secName,
+							GoType:   goType,
+							Type:     ht,
+							DefNote:  def,
+							Required: req,
+							Doc:      doc,
+						}
+						if sec.List {
+							k.Path = secName + "[]." + n.Name
+						} else {
+							k.Path = secName + "." + prefix + n.Name
+							if v, ok := lowerDefaults[strings.ToLower(k.Path)]; ok {
+								// A default can be a string constant of the package.
+								if c, ok := consts[v]; ok {
+									v = c
+								}
+								k.Default, k.HasDef = v, true
+								usedDefaults[strings.ToLower(k.Path)] = true
+							}
+							if p.EnvPrefix != "" {
+								k.Env = p.EnvPrefix + envWords(secName) + "__" + envWords(n.Name)
+							}
+						}
+						if strings.TrimSpace(doc) == "" {
+							return fmt.Errorf("%s: %s has no doc comment", rel, k.Path)
+						}
+						sec.Keys = append(sec.Keys, k)
+					}
 				}
+				return nil
+			}
+			if err := addKeys(st, id.Name, ""); err != nil {
+				return p, err
 			}
 			p.Sections = append(p.Sections, sec)
 		}
@@ -431,6 +461,29 @@ func readConfig(root, rel, name string) (program, error) {
 	}
 	sort.Strings(p.UnusedDefaults)
 	return p, nil
+}
+
+// stringConsts returns the string constants of f, each as a Go literal.
+func stringConsts(f *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, s := range gd.Specs {
+			vs := s.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				if i >= len(vs.Values) {
+					continue
+				}
+				if bl, ok := vs.Values[i].(*ast.BasicLit); ok && bl.Kind == token.STRING {
+					out[n.Name] = bl.Value
+				}
+			}
+		}
+	}
+	return out
 }
 
 func readStringSlice(f *ast.File, name string) []string {
