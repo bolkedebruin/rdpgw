@@ -14,6 +14,9 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 - The documentation is now a site with tutorials, how-to guides, reference and explanation pages.
   The configuration reference (`docs/configuration.md`) is generated from the code.
 - The NTLM documentation says that Microsoft deprecated NTLM. rdpgw keeps NTLM for clients that cannot use Kerberos.
+- rdpgw keeps `use redirection server name` when it is set in the RDP template. It is not written by default.
+  The setting is now a known URL override key, so a request that uses it returns `400 Bad Request` unless
+  `Client.RdpOverridableKeys` allows it. Before, rdpgw ignored the URL parameter.
 
 ## [3.1.5] - 2026-12-14
 
