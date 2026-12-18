@@ -28,7 +28,8 @@ type Configuration struct {
 	// Users is the list of users for NTLM authentication. rdpgw-auth does
 	// not use this list for PAM (local) authentication.
 	Users []UserConfig `koanf:"users"`
-	Ntlm  NtlmConfig   `koanf:"ntlm"`
+	// Ntlm selects how rdpgw-auth verifies NTLM sign-ins.
+	Ntlm NtlmConfig `koanf:"ntlm"`
 }
 
 // UserConfig holds the user name and the password of one user for NTLM
@@ -46,32 +47,52 @@ type UserConfig struct {
 	Password string `koanf:"password"`
 }
 
+// NtlmConfig has the backend for NTLM authentication and the settings of
+// the winbind backend. rdpgw-auth reads the Ntlm.Winbind keys only when
+// Ntlm.Backend is `winbind`. For the procedure, see
+// [NTLM with Active Directory (winbind)](ntlm-winbind.md).
 type NtlmConfig struct {
-	// Backend selects how NTLM AUTHENTICATE messages are verified: "file"
-	// (default) or "winbind".
-	Backend string        `koanf:"backend"`
+	// Backend selects how rdpgw-auth verifies an NTLM sign-in:
+	//
+	//   - `file`: rdpgw-auth verifies the password with the `Users` list.
+	//   - `winbind`: rdpgw-auth gives the handshake to the Samba program
+	//     `ntlm_auth`, and a domain controller verifies the password.
+	//     rdpgw-auth then ignores the `Users` list.
+	//
+	// rdpgw-auth does not start with a different value.
+	Backend string `koanf:"backend"`
+	// Winbind has the settings of the winbind backend.
 	Winbind WinbindConfig `koanf:"winbind"`
 }
 
+// WinbindConfig holds the settings of the winbind backend.
 type WinbindConfig struct {
-	// NtlmAuthPath is the path to Samba's ntlm_auth binary.
+	// NtlmAuthPath is the path of the Samba program `ntlm_auth`. With the
+	// winbind backend, rdpgw-auth does not start if the path is not a
+	// regular file that is executable.
 	NtlmAuthPath string `koanf:"ntlmauthpath"`
-	// RequireMembershipOf is passed to ntlm_auth as
-	// --require-membership-of. Required, so that only the members of a
-	// chosen group can log on; a SID or DOMAIN\Group. Any other form is
-	// refused at startup.
+	// RequireMembershipOf is the group whose members can sign in.
+	// rdpgw-auth gives the value to `ntlm_auth` as
+	// `--require-membership-of`. Write the SID of the group or
+	// `DOMAIN\Group`. rdpgw-auth does not start with a different form, or
+	// when winbind answers that the group does not exist.
+	//
+	//configdoc:required With the winbind backend.
 	RequireMembershipOf string `koanf:"requiremembershipof"`
-	// Timeout (seconds) for a single exchange with ntlm_auth.
+	// Timeout is the time in seconds that rdpgw-auth waits for each
+	// answer of `ntlm_auth`. The value must be more than 0. Keep it
+	// below `Server.BasicAuthTimeout` of rdpgw.
 	Timeout int `koanf:"timeout"`
-	// AllowedDomains lists the NetBIOS names of the domains whose users
-	// may log on. Their users are passed to the gateway without the
-	// DOMAIN\ prefix; users of other domains are rejected. Bare user
-	// names, which winbind reports for its own domain when "winbind use
-	// default domain = yes", are always accepted.
+	// AllowedDomains is the list of the NetBIOS names of the domains
+	// whose users can sign in when winbind reports them as
+	// `DOMAIN\user`. rdpgw gets the user name without the domain.
+	// rdpgw-auth refuses the users of other domains. rdpgw-auth always
+	// accepts a user name that winbind reports without a domain.
 	AllowedDomains []string `koanf:"alloweddomains"`
-	// MaxHelpers caps the number of ntlm_auth processes, i.e. of NTLM
-	// handshakes in progress, at any one time. A NEGOTIATE beyond the cap
-	// fails at once.
+	// MaxHelpers is the maximum number of NTLM handshakes in progress at
+	// one time. Each handshake uses one `ntlm_auth` process. A new
+	// handshake above this number fails immediately. The value must be
+	// more than 0.
 	MaxHelpers int `koanf:"maxhelpers"`
 }
 
