@@ -18,6 +18,10 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
   The setting is now a known URL override key, so a request that uses it returns `400 Bad Request` unless
   `Client.RdpOverridableKeys` allows it. Before, rdpgw ignored the URL parameter.
 
+### Fixed
+
+- With `Server.HostSelection: unsigned`, a `host` query parameter with the user name filled in now matches a `Server.Hosts` entry that contains `{{ preferred_username }}`. (#222)
+
 ## [3.1.5] - 2026-12-14
 
 ### Fixed
