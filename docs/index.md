@@ -23,6 +23,7 @@ Use this list to select a mode. Each how-to guide gives the full procedure and t
   Use [Kerberos](kerberos-authentication.md). rdpgw needs a keytab and works as a KDC proxy for the clients.
 - Your clients cannot use Kerberos, for example the Windows App on macOS, iOS or Android, or Windows outside a domain.
   Use [NTLM](ntlm-authentication.md). Microsoft deprecated NTLM. Use it only when Kerberos and OpenID Connect are not possible.
+  If the users have accounts in Active Directory, use [NTLM with Active Directory (winbind)](ntlm-winbind.md).
 - Your users have accounts on the gateway host, and your clients support Basic authentication.
   Use [PAM (`local`)](pam-authentication.md). The Windows Remote Desktop client (mstsc) does not support Basic authentication.
 - A reverse proxy in front of rdpgw authenticates the users and sends the user name in an HTTP header.
@@ -40,7 +41,7 @@ Each part has one purpose. Pages link to each other and do not repeat facts.
 | Part | Use it to | Pages |
 |---|---|---|
 | Tutorial | Learn rdpgw step by step | [Getting started](getting-started.md) |
-| How-to guides | Do one task | [OpenID Connect](openid-authentication.md), [Kerberos](kerberos-authentication.md), [NTLM](ntlm-authentication.md), [PAM](pam-authentication.md), [header authentication](header-authentication.md), [Microsoft Entra application proxy](ms-app-proxy-deployment.md), [reverse proxy](reverse-proxy.md), [RDP file templates](rdp-file-templates.md) |
+| How-to guides | Do one task | [OpenID Connect](openid-authentication.md), [Kerberos](kerberos-authentication.md), [NTLM](ntlm-authentication.md), [NTLM with Active Directory (winbind)](ntlm-winbind.md), [PAM](pam-authentication.md), [header authentication](header-authentication.md), [Microsoft Entra application proxy](ms-app-proxy-deployment.md), [reverse proxy](reverse-proxy.md), [RDP file templates](rdp-file-templates.md) |
 | Reference | Find an exact value | [Configuration](configuration.md), [clients](clients.md), [troubleshooting](troubleshooting.md) |
 | Explanation | Understand the design | [Architecture](architecture.md), [security model](security-model.md) |
 

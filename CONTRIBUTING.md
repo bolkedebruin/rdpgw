@@ -63,6 +63,20 @@ podman run --rm -v "$PWD":/src:ro -w /src docker.io/library/golang:1.27 \
   sh -c 'apt-get update && apt-get install -y libpam0g-dev && go test ./...'
 ```
 
+### Test the winbind backend
+
+`make test` does not run the tests with the build tag `integration`.
+These tests run the winbind backend of rdpgw-auth with the `ntlm_auth` program of Samba in a container. They do not need a domain controller.
+
+```sh
+make test-integration
+```
+
+The command uses `docker`. To use podman, run `make test-integration DOCKER=podman`.
+The command builds an image from `cmd/auth/ntlm/testdata/integration` and runs the tests two times:
+with the host name `gw.example.test` and with the short host name `gw`.
+The tests do not cover the user names that winbind reports for the users of a domain.
+
 ## Test with the development stacks
 
 The directory `dev/docker` has compose files that start rdpgw with an RDP host (xrdp) and, for OpenID Connect, with Keycloak as the identity provider (IdP).
