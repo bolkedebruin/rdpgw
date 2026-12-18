@@ -664,7 +664,7 @@ Behind a reverse proxy, set [`Server.TrustedProxies`](#servertrustedproxies). Ot
 
 `Security.ClientIpPrefixV4` relaxes the [`Security.VerifyClientIp`](#securityverifyclientip) check for IPv4. When it is not 0, the client matches when its address and the address that downloaded the RDP file share the first `Security.ClientIpPrefixV4` bits. Use it for clients behind carrier-grade NAT, whose address can change between the download and the connection. The value must be 0 (exact match) or from 16 to 32. rdpgw logs a warning below 24.
 
-**Security:** all clients in the prefix can use the RDP file until the token expires. Behind CGNAT, the carrier shares the prefix with other subscribers. Use a short token lifetime.
+**Security:** all clients in the prefix can use the RDP file until the token expires, 5 minutes after the download. Behind CGNAT, the carrier shares the prefix with other subscribers. Use the longest prefix that works: /24 for IPv4.
 
 ### `Security.ClientIpPrefixV6`
 

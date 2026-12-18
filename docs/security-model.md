@@ -92,7 +92,9 @@ If a reverse proxy is in front of rdpgw, set [`Server.TrustedProxies`](configura
 
 If the client address changes inside one network, for example behind carrier-grade NAT, you can set [`Security.ClientIpPrefixV4`](configuration.md#securityclientipprefixv4) and [`Security.ClientIpPrefixV6`](configuration.md#securityclientipprefixv6).
 The check then compares only the first bits of the two addresses.
-The prefix is shared with other subscribers of the carrier for the whole lifetime of the token, so use a short token lifetime and the longest prefix that works: /24 for IPv4, /64 for IPv6.
+
+**Security:** all clients in the prefix can use the RDP file until the token expires, 5 minutes after the download. Behind CGNAT, the carrier shares the prefix with other subscribers. Use the longest prefix that works: /24 for IPv4, /64 for IPv6.
+
 rdpgw logs each session that it accepts only because of the prefix.
 
 With `Security.VerifyClientIp`, a dual-stack client must use the same address family for the download and for the gateway.

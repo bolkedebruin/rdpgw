@@ -478,8 +478,9 @@ type SecurityConfig struct {
 	// match) or from 16 to 32. rdpgw logs a warning below 24.
 	//
 	// Security: all clients in the prefix can use the RDP file until the
-	// token expires. Behind CGNAT, the carrier shares the prefix with other
-	// subscribers. Use a short token lifetime.
+	// token expires, 5 minutes after the download. Behind CGNAT, the carrier
+	// shares the prefix with other subscribers. Use the longest prefix that
+	// works: /24 for IPv4.
 	ClientIpPrefixV4 int `koanf:"clientipprefixv4"`
 	// ClientIpPrefixV6 is the same as Security.ClientIpPrefixV4 for IPv6. The value
 	// must be 0 (exact match) or from 32 to 128. rdpgw logs a warning below
