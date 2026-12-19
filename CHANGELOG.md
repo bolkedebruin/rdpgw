@@ -33,6 +33,8 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
   `Ntlm.Winbind.Timeout` and `Ntlm.Winbind.MaxHelpers`.
   The backend refuses anonymous sign-ins, machine accounts and NTLMv1.
   See [docs/ntlm-winbind.md](docs/ntlm-winbind.md).
+- The documentation shows how to run the winbind backend in containers.
+  See [docs/ntlm-winbind.md](docs/ntlm-winbind.md#run-rdpgw-auth-and-winbindd-in-containers).
 
 ### Fixed
 
