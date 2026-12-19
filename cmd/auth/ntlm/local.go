@@ -89,7 +89,6 @@ func (c *localContext) Negotiate(negotiate []byte) ([]byte, error) {
 
 	session, err := ntlm.CreateServerSession(ntlm.Version2, ntlm.ConnectionOrientedMode)
 	if err != nil {
-		c.session = nil
 		return nil, fmt.Errorf("Failed to create NTLM server session: %w", err)
 	}
 
@@ -115,10 +114,6 @@ func (c *localContext) Negotiate(negotiate []byte) ([]byte, error) {
 }
 
 func (c *localContext) Authenticate(authenticate []byte) (string, bool, error) {
-	if c.session == nil {
-		return "", false, fmt.Errorf("NTLM Authenticate requires active session: first call negotiate")
-	}
-
 	am, err := ntlm.ParseAuthenticateMessage(authenticate, 2)
 	if err != nil {
 		return "", false, fmt.Errorf("Failed to parse NTLM authenticate message: %w", err)
