@@ -84,13 +84,13 @@ type localContext struct {
 func (c *localContext) Negotiate(negotiate []byte) ([]byte, error) {
 	nm, err := ntlm.ParseNegotiateMessage(negotiate)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to parse NTLM negotiate message: %s", err)
+		return nil, fmt.Errorf("Failed to parse NTLM negotiate message: %w", err)
 	}
 
 	session, err := ntlm.CreateServerSession(ntlm.Version2, ntlm.ConnectionOrientedMode)
 	if err != nil {
 		c.session = nil
-		return nil, fmt.Errorf("Failed to create NTLM server session: %s", err)
+		return nil, fmt.Errorf("Failed to create NTLM server session: %w", err)
 	}
 
 	c.session = session
@@ -101,7 +101,7 @@ func (c *localContext) Negotiate(negotiate []byte) ([]byte, error) {
 	c.session.SetDnsDomainName(c.b.DnsDomainName)
 
 	if err = c.session.ProcessNegotiateMessage(nm); err != nil {
-		return nil, fmt.Errorf("Failed to process NTLM negotiate message: %s", err)
+		return nil, fmt.Errorf("Failed to process NTLM negotiate message: %w", err)
 	}
 
 	// In connection-oriented mode go-ntlm answers the client's NEGOTIATE
@@ -109,7 +109,7 @@ func (c *localContext) Negotiate(negotiate []byte) ([]byte, error) {
 
 	cm, err := c.session.GenerateChallengeMessage()
 	if err != nil {
-		return nil, fmt.Errorf("Failed to generate NTLM challenge message: %s", err)
+		return nil, fmt.Errorf("Failed to generate NTLM challenge message: %w", err)
 	}
 	return cm.Bytes(), nil
 }
@@ -121,7 +121,7 @@ func (c *localContext) Authenticate(authenticate []byte) (string, bool, error) {
 
 	am, err := ntlm.ParseAuthenticateMessage(authenticate, 2)
 	if err != nil {
-		return "", false, fmt.Errorf("Failed to parse NTLM authenticate message: %s", err)
+		return "", false, fmt.Errorf("Failed to parse NTLM authenticate message: %w", err)
 	}
 
 	username := am.UserName.String()

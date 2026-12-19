@@ -78,7 +78,7 @@ func (h *NTLMAuth) Authenticate(ctx context.Context, message *auth.NtlmRequest) 
 
 	raw, err := base64.StdEncoding.DecodeString(message.NtlmMessage)
 	if err != nil {
-		return r, fmt.Errorf("Failed to decode NTLM Authorisation header: %s", err)
+		return r, fmt.Errorf("Failed to decode NTLM Authorisation header: %w", err)
 	}
 
 	messageType, err := parseMessageType(raw)
