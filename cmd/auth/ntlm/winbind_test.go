@@ -81,47 +81,33 @@ func newFakeWinbind(t *testing.T) (*WinbindBackend, string) {
 	return b, argsFile
 }
 
-func runWinbindHandshake(t *testing.T, server *NTLMAuth, username, password string) *auth.NtlmResponse {
-	t.Helper()
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo(username, password, "EXAMPLE")
+// minimalNegotiate is the shortest message that passes for a NEGOTIATE.
+// The fake ntlm_auth does not look at it.
+var minimalNegotiate = []byte("NTLMSSP\x00\x01\x00\x00\x00")
 
-	negotiate, err := client.GenerateNegotiateMessage()
-	if err != nil {
+// winbindHandshake returns the handshake of an NTLMv2 client with server.
+// The fake ntlm_auth accepts the user "my_username" with any password.
+func winbindHandshake(server *NTLMAuth, user string) *handshake {
+	return newHandshake(server, user, "irrelevant", "EXAMPLE")
+}
+
+// negotiated returns a Context of b that has answered a NEGOTIATE. It is
+// closed when the test ends.
+func negotiated(t *testing.T, b *WinbindBackend) *winbindContext {
+	t.Helper()
+	c := b.NewContext().(*winbindContext)
+	t.Cleanup(c.Close)
+	if _, err := c.Negotiate(minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
-	res, err := server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(negotiate.Bytes())})
-	if err != nil {
-		t.Fatalf("negotiate failed: %s", err)
-	}
-	if res.Authenticated || res.NtlmMessage == "" {
-		t.Fatalf("negotiate should yield a challenge only")
-	}
-	raw, err := base64.StdEncoding.DecodeString(res.NtlmMessage)
-	if err != nil {
-		t.Fatal(err)
-	}
-	challenge, err := ntlm.ParseChallengeMessage(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.ProcessChallengeMessage(challenge)
-	am, err := client.GenerateAuthenticateMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err = server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(am.Bytes())})
-	if err != nil {
-		t.Fatalf("authenticate failed: %s", err)
-	}
-	return res
+	return c
 }
 
 func TestWinbindValidCredentials(t *testing.T) {
 	b, argsFile := newFakeWinbind(t)
 	server := NewNTLMAuthWithBackend(b)
 
-	res := runWinbindHandshake(t, server, "my_username", "irrelevant")
+	res, _ := winbindHandshake(server, "my_username").run(t)
 	if !res.Authenticated {
 		t.Fatalf("expected authentication to succeed")
 	}
@@ -176,7 +162,7 @@ func TestWinbindAllowedDomains(t *testing.T) {
 			t.Setenv("FAKE_AF_NAME", tc.reported)
 			server := NewNTLMAuthWithBackend(b)
 
-			res := runWinbindHandshake(t, server, "my_username", "irrelevant")
+			res, _ := winbindHandshake(server, "my_username").run(t)
 			if res.Authenticated != (tc.want != "") || res.Username != tc.want {
 				t.Errorf("winbind reported %q with AllowedDomains %q: got authenticated=%v username=%q, want username %q",
 					tc.reported, tc.allowed, res.Authenticated, res.Username, tc.want)
@@ -206,7 +192,7 @@ func TestWinbindRejected(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	server := NewNTLMAuthWithBackend(b)
 
-	res := runWinbindHandshake(t, server, "someone_else", "irrelevant")
+	res, _ := winbindHandshake(server, "someone_else").run(t)
 	if res.Authenticated || res.Username != "" {
 		t.Errorf("expected rejection, got authenticated=%v username=%q", res.Authenticated, res.Username)
 	}
@@ -218,7 +204,7 @@ func TestWinbindAuthenticateWithoutNegotiate(t *testing.T) {
 
 	// A syntactically valid AUTHENTICATE header (type 3) without a prior negotiate.
 	msg := append([]byte("NTLMSSP\x00"), 3, 0, 0, 0)
-	_, err := server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
+	_, err := send(server, "S", msg)
 	if err == nil {
 		t.Errorf("expected an error when authenticate precedes negotiate")
 	}
@@ -227,12 +213,7 @@ func TestWinbindAuthenticateWithoutNegotiate(t *testing.T) {
 func TestWinbindTimeout(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	b.Timeout = 300 * time.Millisecond
-	c := b.NewContext().(*winbindContext)
-	defer c.Close()
-
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
+	c := negotiated(t, b)
 
 	start := time.Now()
 	_, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", ntlmV2Len))
@@ -252,12 +233,7 @@ func TestWinbindTimeout(t *testing.T) {
 
 func TestWinbindBrokenHelper(t *testing.T) {
 	b, _ := newFakeWinbind(t)
-	c := b.NewContext().(*winbindContext)
-	defer c.Close()
-
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
+	c := negotiated(t, b)
 	// An unknown request code makes the fake helper reply "BH".
 	resp, _, err := c.exchange("XX", nil)
 	if err != nil || resp != "BH" {
@@ -269,17 +245,14 @@ func TestWinbindMissingBinary(t *testing.T) {
 	b := &WinbindBackend{NtlmAuthPath: "/nonexistent/ntlm_auth", Timeout: time.Second}
 	c := b.NewContext()
 	defer c.Close()
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err == nil {
+	if _, err := c.Negotiate(minimalNegotiate); err == nil {
 		t.Errorf("expected an error when ntlm_auth cannot be started")
 	}
 }
 
 func TestWinbindCloseIdempotent(t *testing.T) {
 	b, _ := newFakeWinbind(t)
-	c := b.NewContext()
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
+	c := negotiated(t, b)
 	c.Close()
 	c.Close()
 	if _, _, err := c.Authenticate([]byte("x")); err == nil {
@@ -293,21 +266,17 @@ func TestWinbindNegotiateRestartsHandshake(t *testing.T) {
 
 	// Two negotiates in a row for the same session must not leak the first
 	// helper and must still allow a full handshake afterwards.
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "x", "EXAMPLE")
-	nm, _ := client.GenerateNegotiateMessage()
-	req := &auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(nm.Bytes())}
-	if _, err := server.Authenticate(req); err != nil {
+	if _, err := send(server, "S", minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := server.getContext("S")
-	if _, err := server.Authenticate(req); err != nil {
+	if _, err := send(server, "S", minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "first context to be closed when the handshake restarted", func() bool {
 		return first.(*winbindContext).isClosed()
 	})
-	res := runWinbindHandshake(t, server, "my_username", "x")
+	res, _ := winbindHandshake(server, "my_username").run(t)
 	if !res.Authenticated {
 		t.Errorf("handshake after restart should succeed")
 	}
@@ -329,7 +298,7 @@ func (c *winbindContext) isClosed() bool {
 	return c.closed
 }
 
-// waitFor polls cond, because contexts evicted from the session cache are
+// waitFor polls cond, because the Context of a handshake that ended is
 // closed in the background.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -342,24 +311,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func negotiateRequest(t *testing.T, session string) *auth.NtlmRequest {
-	t.Helper()
-	client := ntlm.V2ClientSession{}
-	client.SetUserInfo("my_username", "x", "EXAMPLE")
-	nm, err := client.GenerateNegotiateMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &auth.NtlmRequest{Session: session, NtlmMessage: base64.StdEncoding.EncodeToString(nm.Bytes())}
-}
-
 func TestWinbindHelperLimit(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	b.MaxHelpers = 2
 	server := NewNTLMAuthWithBackend(b)
 
 	for _, s := range []string{"A", "B"} {
-		if _, err := server.Authenticate(negotiateRequest(t, s)); err != nil {
+		if _, err := send(server, s, minimalNegotiate); err != nil {
 			t.Fatalf("negotiate %s: %v", s, err)
 		}
 	}
@@ -369,7 +327,7 @@ func TestWinbindHelperLimit(t *testing.T) {
 
 	// The cap is reached: the next handshake fails at once and is not
 	// registered for its session.
-	if _, err := server.Authenticate(negotiateRequest(t, "C")); err == nil {
+	if _, err := send(server, "C", minimalNegotiate); err == nil {
 		t.Fatalf("expected negotiate to fail when the helper limit is reached")
 	}
 	if _, found := server.getContext("C"); found {
@@ -382,7 +340,7 @@ func TestWinbindHelperLimit(t *testing.T) {
 	// Finishing a handshake gives its slot back.
 	server.Close("A")
 	waitFor(t, "the slot of session A to be released", func() bool { return b.activeHelpers() == 1 })
-	if _, err := server.Authenticate(negotiateRequest(t, "C")); err != nil {
+	if _, err := send(server, "C", minimalNegotiate); err != nil {
 		t.Errorf("negotiate should succeed once a slot is free: %v", err)
 	}
 }
@@ -391,11 +349,8 @@ func TestWinbindCloseReleasesSlot(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	b.MaxHelpers = 1
 
-	c := b.NewContext()
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.NewContext().Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err == nil {
+	c := negotiated(t, b)
+	if _, err := b.NewContext().Negotiate(minimalNegotiate); err == nil {
 		t.Fatalf("expected the second helper to be refused")
 	}
 	c.Close()
@@ -410,7 +365,7 @@ func TestWinbindFailedStartReleasesSlot(t *testing.T) {
 	server := NewNTLMAuthWithBackend(b)
 
 	for i := 0; i < 3; i++ {
-		if _, err := server.Authenticate(negotiateRequest(t, "S")); err == nil {
+		if _, err := send(server, "S", minimalNegotiate); err == nil {
 			t.Fatalf("expected an error when ntlm_auth cannot be started")
 		}
 		waitFor(t, "the slot of the failed start to be released", func() bool { return b.activeHelpers() == 0 })
@@ -428,7 +383,7 @@ func TestWinbindExpiredHandshakeIsClosed(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	server := newNTLMAuth(b, 500*time.Millisecond)
 
-	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+	if _, err := send(server, "S", minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
 	c, found := server.getContext("S")
@@ -449,13 +404,13 @@ func TestWinbindExpiryKeepsNewerHandshake(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	server := newNTLMAuth(b, time.Hour)
 
-	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+	if _, err := send(server, "S", minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
 	server.mu.Lock()
 	first := server.pending["S"]
 	server.mu.Unlock()
-	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+	if _, err := send(server, "S", minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
 	second, _ := server.getContext("S")
@@ -480,7 +435,7 @@ func TestWinbindSlowAuthenticateIsNotExpired(t *testing.T) {
 	t.Setenv("FAKE_AF_NAME", "my_username")
 	server := newNTLMAuth(b, 300*time.Millisecond)
 
-	res, err := server.Authenticate(negotiateRequest(t, "S"))
+	res, err := send(server, "S", minimalNegotiate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +444,7 @@ func TestWinbindSlowAuthenticateIsNotExpired(t *testing.T) {
 	}
 	// The fake helper answers this AUTHENTICATE after one second.
 	msg := authenticateMessage(negotiateUnicode, "my_username", "slow", ntlmV2Len)
-	res, err = server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
+	res, err = send(server, "S", msg)
 	if err != nil {
 		t.Fatalf("authenticate: %v", err)
 	}
@@ -505,11 +460,11 @@ func TestWinbindHungHelperDoesNotDelayAnswer(t *testing.T) {
 	b.Timeout = 300 * time.Millisecond
 	server := NewNTLMAuthWithBackend(b)
 
-	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+	if _, err := send(server, "S", minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
 	msg := authenticateMessage(negotiateUnicode, "hang", "EXAMPLE", ntlmV2Len)
-	_, err := server.Authenticate(&auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
+	_, err := send(server, "S", msg)
 	if err == nil {
 		t.Fatal("expected a timeout error")
 	}
@@ -525,7 +480,7 @@ func TestCloseSession(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	server := NewNTLMAuthWithBackend(b)
 
-	if _, err := server.Authenticate(negotiateRequest(t, "S")); err != nil {
+	if _, err := send(server, "S", minimalNegotiate); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := server.getContext("S")
@@ -553,7 +508,7 @@ func TestNegotiateAbandonedByCaller(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := server.AuthenticateContext(ctx, negotiateRequest(t, "S")); err == nil {
+	if _, err := server.AuthenticateContext(ctx, &auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(minimalNegotiate)}); err == nil {
 		t.Fatal("expected an error for an abandoned NEGOTIATE")
 	}
 	if _, found := server.getContext("S"); found {
@@ -567,27 +522,22 @@ func TestWinbindConcurrentNegotiateSameSession(t *testing.T) {
 	b.MaxHelpers = 100
 	server := NewNTLMAuthWithBackend(b)
 
-	const n = 20
-	reqs := make([]*auth.NtlmRequest, n)
-	for i := range reqs {
-		reqs[i] = negotiateRequest(t, "S")
-	}
 	var wg sync.WaitGroup
-	for _, req := range reqs {
+	for i := 0; i < 20; i++ {
 		wg.Add(1)
-		go func(req *auth.NtlmRequest) {
+		go func() {
 			defer wg.Done()
-			if _, err := server.Authenticate(req); err != nil {
+			if _, err := send(server, "S", minimalNegotiate); err != nil {
 				t.Errorf("negotiate: %v", err)
 			}
-		}(req)
+		}()
 	}
 	wg.Wait()
 
-	// Only the handshake left in the cache may still hold a helper.
+	// Only the handshake that is still pending may hold a helper.
 	waitFor(t, "replaced handshakes to be closed", func() bool { return b.activeHelpers() == 1 })
 
-	res := runWinbindHandshake(t, server, "my_username", "x")
+	res, _ := winbindHandshake(server, "my_username").run(t)
 	if !res.Authenticated {
 		t.Errorf("handshake after concurrent negotiates should succeed")
 	}

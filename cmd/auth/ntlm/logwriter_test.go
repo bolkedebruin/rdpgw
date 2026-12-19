@@ -128,11 +128,7 @@ func TestWinbindLogsHelperStderr(t *testing.T) {
 	b, _ := newFakeWinbind(t)
 	t.Setenv("FAKE_STDERR", "first\nlast, no newline")
 	got := captureLog(t, func() {
-		c := b.NewContext()
-		if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-			t.Fatal(err)
-		}
-		c.Close()
+		negotiated(t, b).Close()
 	})
 	want := []string{`ntlm_auth: "first"`, `ntlm_auth: "last, no newline"`}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

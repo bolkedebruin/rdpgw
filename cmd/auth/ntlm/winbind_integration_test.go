@@ -4,9 +4,7 @@ package ntlm
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/binary"
-	"log"
 	"os"
 	"strings"
 	"testing"
@@ -87,12 +85,13 @@ func TestIntegrationWinbindChallenge(t *testing.T) {
 				RequireMembershipOf: testSID,
 				Timeout:             10 * time.Second,
 			}
-			var logged bytes.Buffer
-			log.SetOutput(&logged)
-			c := b.NewContext()
-			raw, err := c.Negotiate(negotiateMessage(tc.flags))
-			c.Close()
-			log.SetOutput(os.Stderr)
+			var raw []byte
+			var err error
+			logged := strings.Join(captureLog(t, func() {
+				c := b.NewContext()
+				raw, err = c.Negotiate(negotiateMessage(tc.flags))
+				c.Close()
+			}), "\n")
 			if err != nil {
 				t.Fatalf("negotiate failed: %s", err)
 			}
@@ -132,10 +131,10 @@ func TestIntegrationWinbindChallenge(t *testing.T) {
 			// it from the host name, which must therefore be fully
 			// qualified. With a short host name the backend has to warn.
 			const warning = "has no MsvAvDnsDomainName"
-			warned := strings.Contains(logged.String(), warning)
+			warned := strings.Contains(logged, warning)
 			if dnsDomain == "" {
 				if !warned {
-					t.Errorf("no warning about the missing MsvAvDnsDomainName; log:\n%s", logged.String())
+					t.Errorf("no warning about the missing MsvAvDnsDomainName; log:\n%s", logged)
 				}
 				return
 			}
@@ -143,7 +142,7 @@ func TestIntegrationWinbindChallenge(t *testing.T) {
 				t.Errorf("MsvAvDnsDomainName %q, want %q", got, dnsDomain)
 			}
 			if warned {
-				t.Errorf("unexpected warning: %s", logged.String())
+				t.Errorf("unexpected warning: %s", logged)
 			}
 		})
 	}
@@ -222,46 +221,6 @@ func requireEnv(t *testing.T, name string) string {
 	return v
 }
 
-// integrationHandshake runs a whole NTLM handshake of the given protocol
-// version against server.
-func integrationHandshake(t *testing.T, server *NTLMAuth, version ntlm.Version, user, password, domain string) *auth.NtlmResponse {
-	t.Helper()
-	client, err := ntlm.CreateClientSession(version, ntlm.ConnectionOrientedMode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.SetUserInfo(user, password, domain)
-
-	negotiate, err := client.GenerateNegotiateMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := server.Authenticate(&auth.NtlmRequest{Session: t.Name(), NtlmMessage: base64.StdEncoding.EncodeToString(negotiate.Bytes())})
-	if err != nil {
-		t.Fatalf("negotiate failed: %s", err)
-	}
-	raw, err := base64.StdEncoding.DecodeString(res.NtlmMessage)
-	if err != nil {
-		t.Fatal(err)
-	}
-	challenge, err := ntlm.ParseChallengeMessage(raw)
-	if err != nil {
-		t.Fatalf("ntlm_auth returned an invalid CHALLENGE: %s", err)
-	}
-	if err := client.ProcessChallengeMessage(challenge); err != nil {
-		t.Fatal(err)
-	}
-	am, err := client.GenerateAuthenticateMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err = server.Authenticate(&auth.NtlmRequest{Session: t.Name(), NtlmMessage: base64.StdEncoding.EncodeToString(am.Bytes())})
-	if err != nil {
-		t.Fatalf("authenticate failed: %s", err)
-	}
-	return res
-}
-
 // TestIntegrationWinbindAuthenticate takes the AUTHENTICATE message
 // through the real ntlm_auth and winbindd.
 func TestIntegrationWinbindAuthenticate(t *testing.T) {
@@ -296,18 +255,21 @@ func TestIntegrationWinbindAuthenticate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var logged bytes.Buffer
-			log.SetOutput(&logged)
-			defer log.SetOutput(os.Stderr)
-
 			b := &WinbindBackend{
 				NtlmAuthPath:        ntlmAuthPath(),
 				RequireMembershipOf: netbiosName + `\` + tc.required,
 				Timeout:             10 * time.Second,
 				AllowedDomains:      []string{netbiosName},
 			}
-			res := integrationHandshake(t, NewNTLMAuthWithBackend(b), tc.version, tc.user, tc.password, netbiosName)
-			t.Logf("log:\n%s", logged.String())
+			client, err := ntlm.CreateClientSession(tc.version, ntlm.ConnectionOrientedMode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.SetUserInfo(tc.user, tc.password, netbiosName)
+			h := &handshake{server: NewNTLMAuthWithBackend(b), session: t.Name(), client: client}
+			var res *auth.NtlmResponse
+			logged := strings.Join(captureLog(t, func() { res, _ = h.run(t) }), "\n")
+			t.Logf("log:\n%s", logged)
 
 			if tc.wantUser == "" {
 				if res.Authenticated || res.Username != "" {
@@ -316,7 +278,7 @@ func TestIntegrationWinbindAuthenticate(t *testing.T) {
 			} else if !res.Authenticated || res.Username != tc.wantUser {
 				t.Errorf("got authenticated=%v user=%q, want user %q", res.Authenticated, res.Username, tc.wantUser)
 			}
-			if !strings.Contains(logged.String(), tc.wantLog) {
+			if !strings.Contains(logged, tc.wantLog) {
 				t.Errorf("log does not contain %q", tc.wantLog)
 			}
 			waitFor(t, "ntlm_auth to exit", func() bool { return b.activeHelpers() == 0 })
@@ -348,17 +310,14 @@ func TestIntegrationCheckRequiredGroup(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var logged bytes.Buffer
-			log.SetOutput(&logged)
-			defer log.SetOutput(os.Stderr)
-
 			b := &WinbindBackend{NtlmAuthPath: ntlmAuthPath(), RequireMembershipOf: tc.group, Timeout: 10 * time.Second}
-			err := b.CheckRequiredGroup()
-			t.Logf("error: %v, log:\n%s", err, logged.String())
+			var err error
+			logged := strings.Join(captureLog(t, func() { err = b.CheckRequiredGroup() }), "\n")
+			t.Logf("error: %v, log:\n%s", err, logged)
 			if (err != nil) != tc.wantErr {
 				t.Errorf("error = %v, wantErr = %v", err, tc.wantErr)
 			}
-			if !strings.Contains(logged.String(), tc.wantLog) {
+			if !strings.Contains(logged, tc.wantLog) {
 				t.Errorf("log does not contain %q", tc.wantLog)
 			}
 		})

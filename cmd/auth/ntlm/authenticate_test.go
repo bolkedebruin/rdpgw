@@ -3,7 +3,6 @@ package ntlm
 import (
 	"bytes"
 	"encoding/binary"
-	"log"
 	"os"
 	"strings"
 	"testing"
@@ -139,11 +138,7 @@ func TestWinbindRejectsBeforeRelay(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b, _ := newFakeWinbind(t)
-			c := b.NewContext()
-			defer c.Close()
-			if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-				t.Fatal(err)
-			}
+			c := negotiated(t, b)
 			user, ok, err := c.Authenticate(authenticateMessage(tc.flags, tc.user, "EXAMPLE", tc.ntLength))
 			if err != nil || ok || user != "" {
 				t.Errorf("got user=%q ok=%v err=%v, want a rejection without error", user, ok, err)
@@ -157,11 +152,7 @@ func TestWinbindRejectsBeforeRelay(t *testing.T) {
 
 func TestWinbindRelaysOEMUser(t *testing.T) {
 	b, _ := newFakeWinbind(t)
-	c := b.NewContext()
-	defer c.Close()
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
+	c := negotiated(t, b)
 	user, ok, err := c.Authenticate(authenticateMessage(negotiateOEM, "my_username", "EXAMPLE", ntlmV2Len))
 	if err != nil || !ok || user != "my_username" {
 		t.Errorf("got user=%q ok=%v err=%v, want my_username", user, ok, err)
@@ -172,11 +163,7 @@ func TestWinbindRelaysOEMUser(t *testing.T) {
 // boundary: one byte more than an NTLMv1 response is passed on.
 func TestWinbindRelaysShortestNTLMv2(t *testing.T) {
 	b, _ := newFakeWinbind(t)
-	c := b.NewContext()
-	defer c.Close()
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
+	c := negotiated(t, b)
 	user, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 25))
 	if err != nil || !ok || user != "my_username" {
 		t.Errorf("got user=%q ok=%v err=%v, want my_username", user, ok, err)
@@ -189,32 +176,22 @@ func TestWinbindRelaysShortestNTLMv2(t *testing.T) {
 // TestWinbindNTLMv1RejectionLog checks that the log says why an NTLMv1
 // response was refused.
 func TestWinbindNTLMv1RejectionLog(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	defer log.SetOutput(os.Stderr)
-
 	b, _ := newFakeWinbind(t)
-	c := b.NewContext()
-	defer c.Close()
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 24)); err != nil || ok {
-		t.Fatalf("got ok=%v err=%v, want a rejection without error", ok, err)
-	}
+	c := negotiated(t, b)
+	got := captureLog(t, func() {
+		if _, ok, err := c.Authenticate(authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", 24)); err != nil || ok {
+			t.Fatalf("got ok=%v err=%v, want a rejection without error", ok, err)
+		}
+	})
 	want := `winbind: authentication of user "my_username" in domain "EXAMPLE" rejected: NTLMv1 response`
-	if got := strings.TrimSpace(buf.String()); !strings.HasSuffix(got, want) {
-		t.Errorf("log = %q, want it to end in %q", got, want)
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("log = %q, want the line %q", got, want)
 	}
 }
 
 func TestWinbindMalformedAuthenticateNotRelayed(t *testing.T) {
 	b, _ := newFakeWinbind(t)
-	c := b.NewContext()
-	defer c.Close()
-	if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-		t.Fatal(err)
-	}
+	c := negotiated(t, b)
 	msg := authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", ntlmV2Len)
 	binary.LittleEndian.PutUint32(msg[authUserField+4:], 0xffffffff)
 	if _, ok, err := c.Authenticate(msg); err == nil || ok {
@@ -228,17 +205,15 @@ func TestWinbindMalformedAuthenticateNotRelayed(t *testing.T) {
 // TestWinbindRejectionLog checks that a rejection is logged with the user
 // and domain the client sent and the reason, but not the message itself.
 func TestWinbindRejectionLog(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	defer log.SetOutput(os.Stderr)
-
 	b, _ := newFakeWinbind(t)
 	server := NewNTLMAuthWithBackend(b)
-	if res := runWinbindHandshake(t, server, "someone_else", "irrelevant"); res.Authenticated {
-		t.Fatal("expected rejection")
-	}
+	got := captureLog(t, func() {
+		if res, _ := winbindHandshake(server, "someone_else").run(t); res.Authenticated {
+			t.Fatal("expected rejection")
+		}
+	})
 	want := `winbind: authentication of user "someone_else" in domain "EXAMPLE" rejected by winbind: NT_STATUS_WRONG_PASSWORD`
-	if got := strings.TrimSpace(buf.String()); !strings.HasSuffix(got, want) || strings.Count(got, "\n") != 0 {
-		t.Errorf("log = %q, want a single line ending in %q", got, want)
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("log = %q, want the line %q", got, want)
 	}
 }

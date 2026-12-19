@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
-	"log"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -99,14 +97,6 @@ func TestMissingDNSNames(t *testing.T) {
 // is not.
 func TestWinbindWarnsOnceAboutMissingDNSNames(t *testing.T) {
 	const warning = "has no MsvAvDnsDomainName"
-	negotiate := func(t *testing.T, b *WinbindBackend) {
-		t.Helper()
-		c := b.NewContext()
-		defer c.Close()
-		if _, err := c.Negotiate([]byte("NTLMSSP\x00\x01\x00\x00\x00")); err != nil {
-			t.Fatal(err)
-		}
-	}
 	missing := challengeMessage(avPair{avDNSDomainName, ""}, avPair{avDNSComputerName, "gw"})
 	present := challengeMessage(avPair{avDNSDomainName, "example.test"}, avPair{avDNSComputerName, "gw.example.test"})
 	noInfo := bytes.Clone(present[:challengeMinLen])
@@ -125,18 +115,16 @@ func TestWinbindWarnsOnceAboutMissingDNSNames(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			log.SetOutput(&buf)
-			defer log.SetOutput(os.Stderr)
-
 			b, _ := newFakeWinbind(t)
 			b.challengeChecked.Store(false)
-			for _, challenge := range tc.challenges {
-				t.Setenv("FAKE_CHALLENGE", base64.StdEncoding.EncodeToString(challenge))
-				negotiate(t, b)
-			}
-			if got := strings.Count(buf.String(), warning); got != tc.want {
-				t.Errorf("%d warnings, want %d; log:\n%s", got, tc.want, buf.String())
+			logged := strings.Join(captureLog(t, func() {
+				for _, challenge := range tc.challenges {
+					t.Setenv("FAKE_CHALLENGE", base64.StdEncoding.EncodeToString(challenge))
+					negotiated(t, b).Close()
+				}
+			}), "\n")
+			if got := strings.Count(logged, warning); got != tc.want {
+				t.Errorf("%d warnings, want %d; log:\n%s", got, tc.want, logged)
 			}
 		})
 	}

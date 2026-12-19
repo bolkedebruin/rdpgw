@@ -1,7 +1,6 @@
 package ntlm
 
 import (
-	"encoding/base64"
 	"encoding/binary"
 	"testing"
 
@@ -15,9 +14,9 @@ import (
 // AUTHENTICATE message.
 func sendAfterNegotiate(t *testing.T, msg []byte) (*auth.NtlmResponse, error) {
 	t.Helper()
-	server := newServer()
-	runChallenge(t, server, "X", newClient("my_username", "my_password", ""), nil)
-	return server.Authenticate(&auth.NtlmRequest{Session: "X", NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
+	h := newHandshake(newServer(), "my_username", "my_password", "")
+	h.challenge(t)
+	return send(h.server, h.session, msg)
 }
 
 // authenticateHeader returns an AUTHENTICATE message of size bytes with

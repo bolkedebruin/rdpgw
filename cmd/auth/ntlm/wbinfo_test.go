@@ -1,8 +1,6 @@
 package ntlm
 
 import (
-	"bytes"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -81,10 +79,6 @@ func TestCheckRequiredGroup(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.answer, func(t *testing.T) {
-			var buf bytes.Buffer
-			log.SetOutput(&buf)
-			defer log.SetOutput(os.Stderr)
-
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "wbinfo"), []byte(fakeWbinfo), 0o755); err != nil {
 				t.Fatal(err)
@@ -104,7 +98,8 @@ func TestCheckRequiredGroup(t *testing.T) {
 			}
 
 			start := time.Now()
-			err := b.CheckRequiredGroup()
+			var err error
+			logged := strings.Join(captureLog(t, func() { err = b.CheckRequiredGroup() }), "\n")
 			if elapsed := time.Since(start); elapsed > 5*time.Second {
 				t.Errorf("took %s, want the timeout to end it", elapsed)
 			}
@@ -117,7 +112,6 @@ func TestCheckRequiredGroup(t *testing.T) {
 			if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != tc.wantArg {
 				t.Errorf("wbinfo was called with %q, want %q", args, tc.wantArg)
 			}
-			logged := buf.String()
 			isWarning := strings.Contains(logged, "warning")
 			if tc.wantLog == "" && isWarning {
 				t.Errorf("unexpected warning: %s", logged)
@@ -132,19 +126,17 @@ func TestCheckRequiredGroup(t *testing.T) {
 // TestCheckRequiredGroupWithoutWbinfo checks that a host without wbinfo
 // still starts.
 func TestCheckRequiredGroupWithoutWbinfo(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	defer log.SetOutput(os.Stderr)
-
 	b := &WinbindBackend{
 		NtlmAuthPath:        filepath.Join(t.TempDir(), "ntlm_auth"),
 		RequireMembershipOf: `EXAMPLE\RDP Users`,
 		Timeout:             time.Second,
 	}
-	if err := b.CheckRequiredGroup(); err != nil {
+	var err error
+	logged := strings.Join(captureLog(t, func() { err = b.CheckRequiredGroup() }), "\n")
+	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
-	if !strings.Contains(buf.String(), "warning: cannot check RequireMembershipOf") {
-		t.Errorf("log = %q, want a warning", buf.String())
+	if !strings.Contains(logged, "warning: cannot check RequireMembershipOf") {
+		t.Errorf("log = %q, want a warning", logged)
 	}
 }
