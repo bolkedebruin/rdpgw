@@ -48,11 +48,7 @@ func (b *WinbindBackend) CheckRequiredGroup() error {
 	}
 	wbinfo := filepath.Join(filepath.Dir(b.NtlmAuthPath), "wbinfo")
 
-	timeout := b.Timeout
-	if timeout <= 0 {
-		timeout = 10 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), b.Timeout)
 	defer cancel()
 
 	answer, err := runWbinfo(ctx, wbinfo, lookup+group)
@@ -74,7 +70,7 @@ func (b *WinbindBackend) CheckRequiredGroup() error {
 	case notFound:
 		return fmt.Errorf("winbind does not know RequireMembershipOf %q (%s): every logon would be refused", group, answer)
 	case ctx.Err() != nil:
-		log.Printf("winbind: warning: cannot check RequireMembershipOf %q: %s gave no answer within %s", group, wbinfo, timeout)
+		log.Printf("winbind: warning: cannot check RequireMembershipOf %q: %s gave no answer within %s", group, wbinfo, b.Timeout)
 	case answer != "":
 		log.Printf("winbind: warning: cannot check RequireMembershipOf %q: %s: %q", group, wbinfo, answer)
 	default:

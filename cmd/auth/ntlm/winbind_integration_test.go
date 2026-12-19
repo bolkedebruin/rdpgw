@@ -84,6 +84,7 @@ func TestIntegrationWinbindChallenge(t *testing.T) {
 				NtlmAuthPath:        ntlmAuth,
 				RequireMembershipOf: testSID,
 				Timeout:             10 * time.Second,
+				MaxHelpers:          1,
 			}
 			var raw []byte
 			var err error
@@ -259,6 +260,7 @@ func TestIntegrationWinbindAuthenticate(t *testing.T) {
 				NtlmAuthPath:        ntlmAuthPath(),
 				RequireMembershipOf: netbiosName + `\` + tc.required,
 				Timeout:             10 * time.Second,
+				MaxHelpers:          1,
 				AllowedDomains:      []string{netbiosName},
 			}
 			client, err := ntlm.CreateClientSession(tc.version, ntlm.ConnectionOrientedMode)

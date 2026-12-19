@@ -40,7 +40,10 @@ type WinbindBackend struct {
 	// non-empty (SID or DOMAIN\Group). The configuration requires it; the
 	// backend itself also runs without it.
 	RequireMembershipOf string
-	// Timeout bounds every single request/response exchange with ntlm_auth.
+	// Timeout bounds every single request/response exchange with
+	// ntlm_auth, and the check of RequireMembershipOf at startup.
+	// Required: it must be more than zero. The default is in the
+	// configuration (config.WinbindConfig).
 	Timeout time.Duration
 	// AllowedDomains lists the NetBIOS names of the domains whose users
 	// may log on, compared case-insensitively. winbind reports a user as
@@ -52,7 +55,8 @@ type WinbindBackend struct {
 	// are accepted.
 	AllowedDomains []string
 	// MaxHelpers caps the number of ntlm_auth processes running at the
-	// same time. Zero means DefaultMaxHelpers.
+	// same time. Required: it must be more than zero. The default is in
+	// the configuration (config.WinbindConfig).
 	MaxHelpers int
 
 	slotsOnce sync.Once
@@ -63,21 +67,13 @@ type WinbindBackend struct {
 	challengeChecked atomic.Bool
 }
 
-// DefaultMaxHelpers is the limit on concurrent ntlm_auth processes used
-// when WinbindBackend.MaxHelpers is zero.
-const DefaultMaxHelpers = 64
-
 func (b *WinbindBackend) NewContext() Context {
 	return &winbindContext{b: b}
 }
 
 func (b *WinbindBackend) helperSlots() chan struct{} {
 	b.slotsOnce.Do(func() {
-		n := b.MaxHelpers
-		if n <= 0 {
-			n = DefaultMaxHelpers
-		}
-		b.slots = make(chan struct{}, n)
+		b.slots = make(chan struct{}, b.MaxHelpers)
 	})
 	return b.slots
 }

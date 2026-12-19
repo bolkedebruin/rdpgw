@@ -71,6 +71,7 @@ func newFakeWinbind(t *testing.T) (*WinbindBackend, string) {
 		RequireMembershipOf: `EXAMPLE\RDP Users`,
 		Timeout:             2 * time.Second,
 		AllowedDomains:      []string{"EXAMPLE"},
+		MaxHelpers:          8,
 	}
 	// The CHALLENGE of go-ntlm carries no DNS names. Keep the warning
 	// about that out of the logs of the tests.
@@ -225,7 +226,7 @@ func TestWinbindBrokenHelper(t *testing.T) {
 }
 
 func TestWinbindMissingBinary(t *testing.T) {
-	b := &WinbindBackend{NtlmAuthPath: "/nonexistent/ntlm_auth", Timeout: time.Second}
+	b := &WinbindBackend{NtlmAuthPath: "/nonexistent/ntlm_auth", Timeout: time.Second, MaxHelpers: 1}
 	c := b.NewContext()
 	defer c.Close()
 	if _, err := c.Negotiate(minimalNegotiate); err == nil {
@@ -295,13 +296,6 @@ func TestWinbindFailedStartReleasesSlot(t *testing.T) {
 			t.Fatalf("expected an error when ntlm_auth cannot be started")
 		}
 		waitFor(t, "the slot of the failed start to be released", func() bool { return b.activeHelpers() == 0 })
-	}
-}
-
-func TestWinbindDefaultMaxHelpers(t *testing.T) {
-	b := &WinbindBackend{}
-	if n := cap(b.helperSlots()); n != DefaultMaxHelpers {
-		t.Errorf("limit = %d, want %d", n, DefaultMaxHelpers)
 	}
 }
 
