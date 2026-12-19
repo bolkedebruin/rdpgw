@@ -14,6 +14,7 @@ import (
 	"github.com/bolkedebruin/gokrb5/v8/keytab"
 	"github.com/bolkedebruin/gokrb5/v8/service"
 	"github.com/bolkedebruin/gokrb5/v8/spnego"
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/config"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/kdcproxy"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/protocol"
@@ -97,6 +98,9 @@ func main() {
 	// set security options
 	security.VerifyClientIP = conf.Security.VerifyClientIp
 	security.FamilyGatewayAddresses = gatewayIPv4 != nil || gatewayIPv6 != nil
+	clientip.PrefixV4 = conf.Security.ClientIpPrefixV4
+	clientip.PrefixV6 = conf.Security.ClientIpPrefixV6
+	clientip.LogConfig(clientip.PrefixV4, clientip.PrefixV6)
 	security.SigningKey = []byte(conf.Security.PAATokenSigningKey)
 	security.EncryptionKey = []byte(conf.Security.PAATokenEncryptionKey)
 	security.UserEncryptionKey = []byte(conf.Security.UserTokenEncryptionKey)

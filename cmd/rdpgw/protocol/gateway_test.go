@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/patrickmn/go-cache"
 )
@@ -237,6 +238,46 @@ func TestTunnelOwnerMatches(t *testing.T) {
 			got := tunnelOwnerMatches(&Tunnel{User: tc.cached}, tc.req, tc.tokenAuth)
 			if got != tc.want {
 				t.Errorf("tunnelOwnerMatches = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestTunnelOwnerMatchesClientIPPrefix asserts that the two halves of a
+// session are paired by exact client ip by default and by network prefix when
+// one is configured, since both halves can leave a CGNAT pool from different
+// addresses.
+func TestTunnelOwnerMatchesClientIPPrefix(t *testing.T) {
+	cases := []struct {
+		name      string
+		v4        int
+		cachedIp  string
+		reqIp     string
+		reqUser   string
+		wantMatch bool
+	}{
+		{"same ip", 0, "203.0.113.10", "203.0.113.10", "alice", true},
+		{"same /24 without prefix", 0, "203.0.113.10", "203.0.113.20", "alice", false},
+		{"same /24 with prefix", 24, "203.0.113.10", "203.0.113.20", "alice", true},
+		{"different /24 with prefix", 24, "203.0.113.10", "198.51.100.10", "alice", false},
+		{"other user in same /24", 24, "203.0.113.10", "203.0.113.20", "bob", false},
+		{"no cached ip", 24, "", "203.0.113.20", "alice", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			old := clientip.PrefixV4
+			clientip.PrefixV4 = tc.v4
+			defer func() { clientip.PrefixV4 = old }()
+
+			owner := identity.NewUser()
+			owner.SetUserName("alice")
+			owner.SetAttribute(identity.AttrClientIp, tc.cachedIp)
+			req := identity.NewUser()
+			req.SetUserName(tc.reqUser)
+			req.SetAttribute(identity.AttrClientIp, tc.reqIp)
+
+			if got := tunnelOwnerMatches(&Tunnel{User: owner}, req, false); got != tc.wantMatch {
+				t.Errorf("tunnelOwnerMatches = %v, want %v", got, tc.wantMatch)
 			}
 		})
 	}

@@ -591,6 +591,8 @@ The `Security` section holds the keys of the tokens that rdpgw makes and checks,
 | [`Security.QueryTokenSigningKey`](#securityquerytokensigningkey) (required) | string | empty | `RDPGW_SECURITY__QUERY_TOKEN_SIGNING_KEY` |
 | [`Security.QueryTokenIssuer`](#securityquerytokenissuer) | string | empty | `RDPGW_SECURITY__QUERY_TOKEN_ISSUER` |
 | [`Security.VerifyClientIp`](#securityverifyclientip) | boolean | `true` | `RDPGW_SECURITY__VERIFY_CLIENT_IP` |
+| [`Security.ClientIpPrefixV4`](#securityclientipprefixv4) | integer | `0` | `RDPGW_SECURITY__CLIENT_IP_PREFIX_V4` |
+| [`Security.ClientIpPrefixV6`](#securityclientipprefixv6) | integer | `0` | `RDPGW_SECURITY__CLIENT_IP_PREFIX_V6` |
 | [`Security.EnableUserToken`](#securityenableusertoken) | boolean | `false` | `RDPGW_SECURITY__ENABLE_USER_TOKEN` |
 
 ### `Security.PAATokenEncryptionKey`
@@ -653,6 +655,24 @@ The `Security` section holds the keys of the tokens that rdpgw makes and checks,
 Behind a reverse proxy, set [`Server.TrustedProxies`](#servertrustedproxies). Otherwise, rdpgw sees the address of the proxy for all clients.
 
 **Security:** when it is false, a person who gets the RDP file can use it from a different address until the token expires.
+
+### `Security.ClientIpPrefixV4`
+
+- Type: integer
+- Default: `0`
+- Environment variable: `RDPGW_SECURITY__CLIENT_IP_PREFIX_V4`
+
+`Security.ClientIpPrefixV4` relaxes the [`Security.VerifyClientIp`](#securityverifyclientip) check for IPv4. When it is not 0, the client matches when its address and the address that downloaded the RDP file share the first `Security.ClientIpPrefixV4` bits. Use it for clients behind carrier-grade NAT, whose address can change between the download and the connection. The value must be 0 (exact match) or from 16 to 32. rdpgw logs a warning below 24.
+
+**Security:** all clients in the prefix can use the RDP file until the token expires, 5 minutes after the download. Behind CGNAT, the carrier shares the prefix with other subscribers. Use the longest prefix that works: /24 for IPv4.
+
+### `Security.ClientIpPrefixV6`
+
+- Type: integer
+- Default: `0`
+- Environment variable: `RDPGW_SECURITY__CLIENT_IP_PREFIX_V6`
+
+`Security.ClientIpPrefixV6` is the same as [`Security.ClientIpPrefixV4`](#securityclientipprefixv4) for IPv6. The value must be 0 (exact match) or from 32 to 128. rdpgw logs a warning below 48. Use 64 when clients rotate privacy addresses.
 
 ### `Security.EnableUserToken`
 

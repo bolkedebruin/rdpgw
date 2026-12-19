@@ -98,6 +98,13 @@ func testValue(k key, i int) (string, interface{}) {
 		v := fmt.Sprintf("v%031d", i)
 		return v, v
 	case "int":
+		// Load rejects a client ip prefix outside the valid range.
+		switch k.Field {
+		case "ClientIpPrefixV4":
+			return "24", 24
+		case "ClientIpPrefixV6":
+			return "64", 64
+		}
 		return strconv.Itoa(1000 + i), 1000 + i
 	case "bool":
 		if k.HasDef && k.Default == "true" {

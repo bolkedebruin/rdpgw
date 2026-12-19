@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/transport"
 	"github.com/google/uuid"
@@ -131,7 +132,12 @@ func tunnelOwnerMatches(t *Tunnel, id identity.Identity, tokenAuth bool) bool {
 	}
 	cachedIp, _ := t.User.GetAttribute(identity.AttrClientIp).(string)
 	reqIp, _ := id.GetAttribute(identity.AttrClientIp).(string)
-	if cachedIp == "" || cachedIp != reqIp {
+	if cachedIp == "" {
+		return false
+	}
+	// Both halves of a session may leave a CGNAT pool from different
+	// addresses, so honour the configured client ip prefix here as well.
+	if !clientip.Match(cachedIp, reqIp) {
 		return false
 	}
 	if t.User.UserName() == "" && id.UserName() == "" {

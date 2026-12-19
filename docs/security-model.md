@@ -90,6 +90,13 @@ If valid clients then fail, you can set `Security.VerifyClientIp` to false.
 A copy of the RDP file then works from every address for 5 minutes. Keep the check on if you can.
 If a reverse proxy is in front of rdpgw, set [`Server.TrustedProxies`](configuration.md#servertrustedproxies) instead, so that rdpgw gets the client address from `X-Forwarded-For`.
 
+If the client address changes inside one network, for example behind carrier-grade NAT, you can set [`Security.ClientIpPrefixV4`](configuration.md#securityclientipprefixv4) and [`Security.ClientIpPrefixV6`](configuration.md#securityclientipprefixv6).
+The check then compares only the first bits of the two addresses.
+
+**Security:** all clients in the prefix can use the RDP file until the token expires, 5 minutes after the download. Behind CGNAT, the carrier shares the prefix with other subscribers. Use the longest prefix that works: /24 for IPv4, /64 for IPv6.
+
+rdpgw logs each session that it accepts only because of the prefix.
+
 With `Security.VerifyClientIp`, a dual-stack client must use the same address family for the download and for the gateway.
 [`Server.GatewayAddressIPv4`](configuration.md#servergatewayaddressipv4) and [`Server.GatewayAddressIPv6`](configuration.md#servergatewayaddressipv6) help with this.
 

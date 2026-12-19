@@ -56,13 +56,19 @@ func CheckSession(next protocol.CheckHostFunc) protocol.CheckHostFunc {
 		// use identity from context rather then set by tunnel
 		id := identity.FromCtx(ctx)
 		clientIp, _ := id.GetAttribute(identity.AttrClientIp).(string)
-		if VerifyClientIP && (clientIp == "" || tunnel.RemoteAddr != clientIp) {
-			log.Printf("Current client ip address %s does not match token client ip %s",
-				clientIp, tunnel.RemoteAddr)
-			if clientip.FamiliesDiffer(clientIp, tunnel.RemoteAddr) {
-				logFamilyMismatch()
+		if VerifyClientIP {
+			if clientIp == "" || !clientip.Match(tunnel.RemoteAddr, clientIp) {
+				log.Printf("Current client ip address %s does not match token client ip %s%s",
+					clientIp, tunnel.RemoteAddr, clientip.Describe(tunnel.RemoteAddr))
+				if clientip.FamiliesDiffer(clientIp, tunnel.RemoteAddr) {
+					logFamilyMismatch()
+				}
+				return false, nil
 			}
-			return false, nil
+			if clientIp != tunnel.RemoteAddr {
+				log.Printf("Client ip address %s differs from token client ip %s but matches on the prefix%s",
+					clientIp, tunnel.RemoteAddr, clientip.Describe(tunnel.RemoteAddr))
+			}
 		}
 		return next(ctx, host)
 	}

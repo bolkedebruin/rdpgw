@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/clientip"
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/security"
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
@@ -469,6 +470,22 @@ type SecurityConfig struct {
 	// Security: when it is false, a person who gets the RDP file can use it
 	// from a different address until the token expires.
 	VerifyClientIp bool `koanf:"verifyclientip"`
+	// ClientIpPrefixV4 relaxes the Security.VerifyClientIp check for IPv4. When it
+	// is not 0, the client matches when its address and the address that
+	// downloaded the RDP file share the first Security.ClientIpPrefixV4 bits. Use it
+	// for clients behind carrier-grade NAT, whose address can change
+	// between the download and the connection. The value must be 0 (exact
+	// match) or from 16 to 32. rdpgw logs a warning below 24.
+	//
+	// Security: all clients in the prefix can use the RDP file until the
+	// token expires, 5 minutes after the download. Behind CGNAT, the carrier
+	// shares the prefix with other subscribers. Use the longest prefix that
+	// works: /24 for IPv4.
+	ClientIpPrefixV4 int `koanf:"clientipprefixv4"`
+	// ClientIpPrefixV6 is the same as Security.ClientIpPrefixV4 for IPv6. The value
+	// must be 0 (exact match) or from 32 to 128. rdpgw logs a warning below
+	// 48. Use 64 when clients rotate privacy addresses.
+	ClientIpPrefixV6 int `koanf:"clientipprefixv6"`
 	// EnableUserToken makes rdpgw make an encrypted user token for each RDP
 	// file. rdpgw replaces `{{ token }}` in Client.UsernameTemplate with the
 	// token. The token holds the user name and expires after 5 minutes.
@@ -584,6 +601,10 @@ func Load(configFile string) Configuration {
 		log.Fatalf("refusing to start: %s", err)
 	}
 	Conf = c
+
+	if err := clientip.Validate(Conf.Security.ClientIpPrefixV4, Conf.Security.ClientIpPrefixV6); err != nil {
+		log.Fatalf("invalid configuration: %s", err)
+	}
 
 	if len(Conf.Security.PAATokenEncryptionKey) != 32 {
 		Conf.Security.PAATokenEncryptionKey, _ = security.GenerateRandomString(32)
