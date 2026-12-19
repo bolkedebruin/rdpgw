@@ -2,10 +2,11 @@ package ntlm
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/m7913d/go-ntlm/ntlm"
 )
 
 // authenticateHeaderLen is the length of the fixed part of an AUTHENTICATE
@@ -20,10 +21,6 @@ const (
 	authUserField       = 36
 	authFlagsField      = 60
 )
-
-// negotiateUnicode is NTLMSSP_NEGOTIATE_UNICODE: strings are UTF-16LE
-// instead of the OEM code page.
-const negotiateUnicode = 0x00000001
 
 // authenticateFields holds the parts of an AUTHENTICATE message that are
 // checked before the message is passed on to the domain controller.
@@ -44,50 +41,40 @@ type authenticateFields struct {
 // such as '$', which is all the checks rely on, and good enough for logs.
 func parseAuthenticateFields(msg []byte) (authenticateFields, error) {
 	var f authenticateFields
+	messageType, err := parseMessageType(msg)
+	if err != nil {
+		return f, err
+	}
+	if messageType != messageTypeAuthenticate {
+		return f, fmt.Errorf("unexpected NTLM message type %d", messageType)
+	}
 	if len(msg) < authenticateHeaderLen {
 		return f, fmt.Errorf("AUTHENTICATE message too short (%d bytes)", len(msg))
 	}
-	if string(msg[:8]) != ntlmSignature {
-		return f, errors.New("not an NTLMSSP message")
-	}
-	if t := binary.LittleEndian.Uint32(msg[8:12]); t != messageTypeAuthenticate {
-		return f, fmt.Errorf("unexpected NTLM message type %d", t)
-	}
-	unicode := binary.LittleEndian.Uint32(msg[authFlagsField:])&negotiateUnicode != 0
+	unicode := ntlm.NTLMSSP_NEGOTIATE_UNICODE.IsSet(ntlm.ReadNegotiateFlags(msg[authFlagsField:]))
 
-	nt, err := securityBuffer(msg, authNtResponseField)
+	// ReadBytePayload checks that the field lies within the message.
+	nt, err := ntlm.ReadBytePayload(authNtResponseField, msg)
 	if err != nil {
 		return f, fmt.Errorf("NT response: %w", err)
 	}
-	domain, err := securityBuffer(msg, authDomainField)
+	domain, err := ntlm.ReadBytePayload(authDomainField, msg)
 	if err != nil {
 		return f, fmt.Errorf("domain name: %w", err)
 	}
-	user, err := securityBuffer(msg, authUserField)
+	user, err := ntlm.ReadBytePayload(authUserField, msg)
 	if err != nil {
 		return f, fmt.Errorf("user name: %w", err)
 	}
 
-	if f.domain, err = decodeNtlmString(domain, unicode); err != nil {
+	if f.domain, err = decodeNtlmString(domain.Payload, unicode); err != nil {
 		return f, fmt.Errorf("domain name: %w", err)
 	}
-	if f.user, err = decodeNtlmString(user, unicode); err != nil {
+	if f.user, err = decodeNtlmString(user.Payload, unicode); err != nil {
 		return f, fmt.Errorf("user name: %w", err)
 	}
-	f.ntLength = len(nt)
+	f.ntLength = len(nt.Payload)
 	return f, nil
-}
-
-// securityBuffer returns the payload that the security buffer at offset
-// at of msg points to. The bounds are computed in 64 bits, so an offset
-// close to 2^32 cannot wrap around into the message.
-func securityBuffer(msg []byte, at int) ([]byte, error) {
-	length := uint64(binary.LittleEndian.Uint16(msg[at:]))
-	offset := uint64(binary.LittleEndian.Uint32(msg[at+4:]))
-	if offset+length > uint64(len(msg)) {
-		return nil, fmt.Errorf("%d bytes at offset %d lie outside the %d byte message", length, offset, len(msg))
-	}
-	return msg[offset : offset+length], nil
 }
 
 func decodeNtlmString(b []byte, unicode bool) (string, error) {

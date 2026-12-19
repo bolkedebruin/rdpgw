@@ -7,9 +7,15 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/m7913d/go-ntlm/ntlm"
 )
 
-const negotiateOEM = 0x00000002
+// NEGOTIATE flags for the encoding of the names.
+const (
+	negotiateUnicode = uint32(ntlm.NTLMSSP_NEGOTIATE_UNICODE)
+	negotiateOEM     = uint32(ntlm.NTLM_NEGOTIATE_OEM)
+)
 
 // ntlmV2Len is the size of an NT response that passes for NTLMv2 in the
 // tests: anything longer than the 24 bytes of NTLMv1.
@@ -105,6 +111,21 @@ func TestParseAuthenticateFieldsMalformed(t *testing.T) {
 				t.Errorf("expected an error, got %+v", f)
 			}
 		})
+	}
+}
+
+// go-ntlm does not check the offset of an empty field. Such a message is
+// read, and then refused for what it lacks.
+func TestParseAuthenticateFieldsEmptyFieldOffset(t *testing.T) {
+	msg := authenticateMessage(negotiateUnicode, "my_username", "EXAMPLE", ntlmV2Len)
+	binary.LittleEndian.PutUint16(msg[authUserField:], 0)
+	binary.LittleEndian.PutUint32(msg[authUserField+4:], 0xffffffff)
+	f, err := parseAuthenticateFields(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.user != "" || f.rejectReason() != "anonymous logon" {
+		t.Errorf("got user %q and reason %q, want an anonymous logon", f.user, f.rejectReason())
 	}
 }
 

@@ -22,7 +22,6 @@ const (
 	ntlmSignature = "NTLMSSP\x00"
 
 	messageTypeNegotiate    = 1
-	messageTypeChallenge    = 2
 	messageTypeAuthenticate = 3
 )
 

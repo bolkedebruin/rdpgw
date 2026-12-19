@@ -8,6 +8,25 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/m7913d/go-ntlm/ntlm"
+)
+
+// The layout of a CHALLENGE message: the message type, the offset of the
+// flags and of the TargetInfo field (length, maximum length, offset), and
+// the size of the message up to the end of that field.
+const (
+	messageTypeChallenge     = 2
+	challengeFlagsField      = 20
+	challengeTargetInfoField = 40
+	challengeMinLen          = 48
+)
+
+// The types of the attributes in a TargetInfo that the tests use.
+const (
+	avEOL             = uint16(ntlm.MsvAvEOL)
+	avDNSComputerName = uint16(ntlm.MsvAvDnsComputerName)
+	avDNSDomainName   = uint16(ntlm.MsvAvDnsDomainName)
 )
 
 type avPair struct {
@@ -32,6 +51,7 @@ func challengeMessage(pairs ...avPair) []byte {
 	msg := make([]byte, challengeMinLen)
 	copy(msg, ntlmSignature)
 	binary.LittleEndian.PutUint32(msg[8:], messageTypeChallenge)
+	binary.LittleEndian.PutUint32(msg[challengeFlagsField:], negotiateUnicode)
 	binary.LittleEndian.PutUint16(msg[challengeTargetInfoField:], uint16(len(info)))
 	binary.LittleEndian.PutUint16(msg[challengeTargetInfoField+2:], uint16(len(info)))
 	binary.LittleEndian.PutUint32(msg[challengeTargetInfoField+4:], uint32(len(msg)))
@@ -72,7 +92,7 @@ func TestMissingDNSNames(t *testing.T) {
 		{"no DNS attributes", challengeMessage(avPair{nbDomain, "GW"}), both, true},
 		{"both empty", challengeMessage(avPair{avDNSDomainName, ""}, avPair{avDNSComputerName, ""}), both, true},
 		{"after the end marker", challengeMessage(avPair{avEOL, ""}, avPair{avDNSDomainName, "example.test"}, avPair{avDNSComputerName, "gw"}), both, true},
-		{"attribute longer than the list", overlong, []string{"MsvAvDnsDomainName"}, true},
+		{"attribute longer than the list", overlong, nil, false},
 		// What Samba answers to a NEGOTIATE without REQUEST_TARGET.
 		{"no TargetInfo", noInfo, nil, false},
 		{"TargetInfo beyond the end", beyondEnd, nil, false},

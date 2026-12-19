@@ -1,20 +1,10 @@
 package ntlm
 
 import (
-	"encoding/binary"
 	"log"
 	"strings"
-)
 
-const (
-	// Offset of the TargetInfo field (length, maximum length, offset) in
-	// a CHALLENGE message, and the size of the message up to its end.
-	challengeTargetInfoField = 40
-	challengeMinLen          = 48
-
-	avEOL             = 0
-	avDNSComputerName = 3
-	avDNSDomainName   = 4
+	"github.com/m7913d/go-ntlm/ntlm"
 )
 
 // missingDNSNames returns the names of the DNS attributes that the
@@ -23,35 +13,21 @@ const (
 // TargetInfo, which Samba leaves out when the client's NEGOTIATE did not
 // ask for the target.
 func missingDNSNames(challenge []byte) (missing []string, ok bool) {
-	if len(challenge) < challengeMinLen ||
-		string(challenge[:len(ntlmSignature)]) != ntlmSignature ||
-		binary.LittleEndian.Uint32(challenge[8:]) != messageTypeChallenge {
+	cm, err := ntlm.ParseChallengeMessage(challenge)
+	if err != nil || len(cm.TargetInfo.List) == 0 {
 		return nil, false
 	}
-	length := uint64(binary.LittleEndian.Uint16(challenge[challengeTargetInfoField:]))
-	offset := uint64(binary.LittleEndian.Uint32(challenge[challengeTargetInfoField+4:]))
-	if length == 0 || offset+length > uint64(len(challenge)) {
-		return nil, false
-	}
-	// A list of attributes: type, length, value, ended by type 0.
-	found := map[uint16]bool{}
-	info := challenge[offset : offset+length]
-	for len(info) >= 4 {
-		id := binary.LittleEndian.Uint16(info)
-		n := int(binary.LittleEndian.Uint16(info[2:]))
-		if id == avEOL || n > len(info)-4 {
-			break
+	// Only the length counts, so the values are not decoded.
+	for _, av := range []struct {
+		id   ntlm.AvPairType
+		name string
+	}{
+		{ntlm.MsvAvDnsComputerName, "MsvAvDnsComputerName"},
+		{ntlm.MsvAvDnsDomainName, "MsvAvDnsDomainName"},
+	} {
+		if len(cm.TargetInfo.ByteValue(av.id)) == 0 {
+			missing = append(missing, av.name)
 		}
-		if n > 0 {
-			found[id] = true
-		}
-		info = info[4+n:]
-	}
-	if !found[avDNSComputerName] {
-		missing = append(missing, "MsvAvDnsComputerName")
-	}
-	if !found[avDNSDomainName] {
-		missing = append(missing, "MsvAvDnsDomainName")
 	}
 	return missing, true
 }
