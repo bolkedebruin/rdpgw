@@ -193,7 +193,10 @@ type NtlmResponse struct {
 	Authenticated bool   `protobuf:"varint,1,opt,name=authenticated,proto3" json:"authenticated,omitempty"`
 	Username      string `protobuf:"bytes,2,opt,name=username,proto3" json:"username,omitempty"`
 	NtlmMessage   string `protobuf:"bytes,3,opt,name=ntlmMessage,proto3" json:"ntlmMessage,omitempty"`
-	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// Not used. rdpgw-auth does not set this field and rdpgw does not read
+	// it: a failure is a gRPC error. The field stays so that its number is
+	// not used for something else.
+	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
 }
 
 func (x *NtlmResponse) Reset() {
