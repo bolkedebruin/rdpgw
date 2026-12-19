@@ -96,11 +96,6 @@ func (b *WinbindBackend) releaseSlot() {
 	<-b.helperSlots()
 }
 
-// activeHelpers returns the number of reserved helper slots.
-func (b *WinbindBackend) activeHelpers() int {
-	return len(b.helperSlots())
-}
-
 func (b *WinbindBackend) args() []string {
 	args := []string{"--helper-protocol=squid-2.5-ntlmssp"}
 	if b.RequireMembershipOf != "" {

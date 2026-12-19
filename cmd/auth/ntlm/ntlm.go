@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bolkedebruin/rdpgw/cmd/auth/database"
 	"github.com/bolkedebruin/rdpgw/shared/auth"
 )
 
@@ -47,13 +46,8 @@ type pendingHandshake struct {
 	timer *time.Timer
 }
 
-// NewNTLMAuth returns an NTLMAuth backed by the in-process verifier that
-// looks up passwords in the given database. Use NewNTLMAuthWithBackend to
-// plug in a different backend such as winbind.
-func NewNTLMAuth(database database.Database) *NTLMAuth {
-	return NewNTLMAuthWithBackend(NewLocalBackend(database))
-}
-
+// NewNTLMAuthWithBackend returns an NTLMAuth that verifies the handshakes
+// with backend.
 func NewNTLMAuthWithBackend(backend Backend) *NTLMAuth {
 	return newNTLMAuth(backend, pendingTimeout)
 }
@@ -67,15 +61,10 @@ func newNTLMAuth(backend Backend, timeout time.Duration) *NTLMAuth {
 }
 
 // Authenticate handles one NTLM message of the handshake of
-// message.Session.
-func (h *NTLMAuth) Authenticate(message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
-	return h.AuthenticateContext(context.Background(), message)
-}
-
-// AuthenticateContext is Authenticate for a caller that may give up: when
-// ctx is done by the time a NEGOTIATE has been answered, nobody is left to
-// receive the CHALLENGE, so the handshake is dropped at once.
-func (h *NTLMAuth) AuthenticateContext(ctx context.Context, message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
+// message.Session. The caller may give up: when ctx is done by the time a
+// NEGOTIATE has been answered, nobody is left to receive the CHALLENGE,
+// so the handshake is dropped at once.
+func (h *NTLMAuth) Authenticate(ctx context.Context, message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
 	r := &auth.NtlmResponse{}
 	r.Authenticated = false
 

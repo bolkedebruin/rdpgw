@@ -139,8 +139,6 @@ func (h *NTLMAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, s
 		return false, ""
 	}
 
-	ctx := r.Context()
-
 	conn, err := h.dial()
 	if err != nil {
 		log.Printf("Cannot reach authentication provider: %s", err)

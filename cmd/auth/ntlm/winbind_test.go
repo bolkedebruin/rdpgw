@@ -78,6 +78,11 @@ func newFakeWinbind(t *testing.T) (*WinbindBackend, string) {
 	return b, argsFile
 }
 
+// activeHelpers returns the number of reserved helper slots.
+func (b *WinbindBackend) activeHelpers() int {
+	return len(b.helperSlots())
+}
+
 // winbindHandshake returns the handshake of an NTLMv2 client with server.
 // The fake ntlm_auth accepts the user "my_username" with any password.
 func winbindHandshake(server *NTLMAuth, user string) *handshake {

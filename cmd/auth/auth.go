@@ -119,7 +119,7 @@ func (s *AuthServiceImpl) Authenticate(ctx context.Context, message *auth.UserPa
 }
 
 func (s *AuthServiceImpl) NTLM(ctx context.Context, message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
-	r, err := s.ntlm.AuthenticateContext(ctx, message)
+	r, err := s.ntlm.Authenticate(ctx, message)
 
 	if err != nil {
 		log.Printf("[%s] NTLM failed: %s", message.Session, err)

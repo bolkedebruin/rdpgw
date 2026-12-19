@@ -34,7 +34,7 @@ func createTestDatabase() database.Database {
 
 // newServer returns an NTLMAuth with the test database and default names.
 func newServer() *NTLMAuth {
-	return NewNTLMAuth(createTestDatabase())
+	return NewNTLMAuthWithBackend(NewLocalBackend(createTestDatabase()))
 }
 
 // handshake is the NTLM handshake of one go-ntlm client with server.
@@ -61,7 +61,7 @@ func newHandshake(server *NTLMAuth, user, password, domain string) *handshake {
 
 // send gives one raw NTLM message of session to server.
 func send(server *NTLMAuth, session string, msg []byte) (*auth.NtlmResponse, error) {
-	return server.Authenticate(&auth.NtlmRequest{Session: session, NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
+	return server.Authenticate(context.Background(), &auth.NtlmRequest{Session: session, NtlmMessage: base64.StdEncoding.EncodeToString(msg)})
 }
 
 // negotiate sends the NEGOTIATE of the client and returns the answer of
@@ -197,7 +197,7 @@ func TestEmptySession(t *testing.T) {
 func testInvalidDataBase(t *testing.T, session string, data string) {
 	server := newServer()
 
-	response, err := server.Authenticate(&auth.NtlmRequest{Session: session, NtlmMessage: data})
+	response, err := server.Authenticate(context.Background(), &auth.NtlmRequest{Session: session, NtlmMessage: data})
 	log.Printf("%s", err)
 	if err == nil {
 		t.Errorf("Invalid request should return an error")
@@ -412,7 +412,7 @@ func TestNtlmNonLatin1Password(t *testing.T) {
 		{"wrong key", "00000000000000000000000000000000", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHandshake(NewNTLMAuth(db), "User", "Pa€€word", "Domain")
+			h := newHandshake(NewNTLMAuthWithBackend(NewLocalBackend(db)), "User", "Pa€€word", "Domain")
 			// NtChallengeResponse = NTProofStr (16 bytes) || blob, with
 			// NTProofStr = HMAC_MD5(ResponseKeyNT, ServerChallenge || blob).
 			h.mutate = func(am *ntlm.AuthenticateMessage) {
@@ -698,7 +698,7 @@ func TestNegotiateAbandonedByCaller(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	req := &auth.NtlmRequest{Session: "S", NtlmMessage: base64.StdEncoding.EncodeToString(minimalNegotiate)}
-	if _, err := server.AuthenticateContext(ctx, req); err == nil {
+	if _, err := server.Authenticate(ctx, req); err == nil {
 		t.Fatal("expected an error for an abandoned NEGOTIATE")
 	}
 	if _, found := server.pendingContext("S"); found {
