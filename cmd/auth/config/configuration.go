@@ -138,12 +138,9 @@ func load(configFile string) (Configuration, error) {
 	return c, c.Validate()
 }
 
-var groupSID = regexp.MustCompile(`^[sS]-1-[0-9]+(-[0-9]+)+$`)
-
-// isGroupSID tells whether s has the form of a SID.
-func isGroupSID(s string) bool {
-	return groupSID.MatchString(s)
-}
+// sidPattern matches a value in the form of a SID. It does not tell
+// whether the SID is that of a group: only winbind knows that.
+var sidPattern = regexp.MustCompile(`^[sS]-1-[0-9]+(-[0-9]+)+$`)
 
 // isDomainGroupName tells whether s has the form DOMAIN\Group, the only
 // way ntlm_auth accepts a group by name: with a domain, a backslash as
@@ -180,7 +177,7 @@ func (c *Configuration) Validate() error {
 		if strings.TrimSpace(w.RequireMembershipOf) == "" {
 			return errors.New("Ntlm.Winbind.RequireMembershipOf must be set: name the group (SID or DOMAIN\\Group) whose members may log on")
 		}
-		if !isGroupSID(w.RequireMembershipOf) && !isDomainGroupName(w.RequireMembershipOf) {
+		if !sidPattern.MatchString(w.RequireMembershipOf) && !isDomainGroupName(w.RequireMembershipOf) {
 			return fmt.Errorf("Ntlm.Winbind.RequireMembershipOf %q is neither a SID (S-1-...) nor DOMAIN\\Group: ntlm_auth accepts nothing else, and would refuse every logon. It also reads every value that starts with \"S-\" as a SID; give the SID of such a group", w.RequireMembershipOf)
 		}
 		if w.Timeout <= 0 {
