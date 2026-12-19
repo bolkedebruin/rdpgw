@@ -365,7 +365,7 @@ func render(gw, auth program, gwFlags, authFlags []cliFlag, envs []envVar) ([]by
 	r.p("rdpgw-auth reads a YAML file. The default path is `rdpgw-auth.yaml` in the working directory. Use `--conf` to set a different path.")
 	r.p("If the file does not exist, rdpgw-auth logs `Config file rdpgw-auth.yaml not found, skipping config file` and continues without users.")
 	r.p("rdpgw-auth stops when it cannot parse the file. Message: `Error loading config from file: <error>`.")
-	r.p("Write the section name `Users` exactly as shown. With a different spelling, rdpgw-auth starts without users and does not log a message.")
+	r.p("Write the section names `Users` and `Ntlm` exactly as shown. With a different spelling, rdpgw-auth ignores the section and does not log a message.")
 	r.p("")
 	for _, s := range auth.Sections {
 		r.doc(s.Doc, "")
