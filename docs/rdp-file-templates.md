@@ -44,9 +44,9 @@ rdpgw reads the template file again for each download. After the first restart, 
     The rdpgw log shows `Cannot load RDP template file` and the line number.
 - rdpgw knows a fixed list of settings. It ignores other settings in the template, for example `kdcproxyname`.
     For the list, see the `RdpSettings` type in [cmd/rdpgw/rdp/rdp.go](https://github.com/bolkedebruin/rdpgw/blob/master/cmd/rdpgw/rdp/rdp.go).
-- rdpgw writes a setting from the template only if its value is different from the default in `RdpSettings`.
-    rdpgw does not write the other settings, and the client uses its own default.
-    For example, rdpgw does not write `screen mode id:i:2`, because 2 is the default.
+- rdpgw writes every setting that the template contains, also when its value is the same as the default in `RdpSettings`.
+    For example, rdpgw writes `screen mode id:i:2` when the template has it.
+    rdpgw does not write a setting that is not in the template and whose value is the default, and the client uses its own default.
 - Without a template, the RDP file contains only the settings that rdpgw always sets.
 
 ### GNOME Remote Desktop remote login
