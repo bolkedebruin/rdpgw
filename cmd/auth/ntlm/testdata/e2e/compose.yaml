@@ -1,0 +1,37 @@
+# The winbind end-to-end test: a Samba Active Directory domain controller
+# and a domain member that runs the tests. Run it with "make test-e2e".
+name: rdpgw-winbind-e2e
+
+# The test domain. The password is for the accounts of this domain only.
+x-test-env: &test-env
+  RDPGW_TEST_REALM: EXAMPLE.TEST
+  RDPGW_TEST_DOMAIN: EXAMPLE
+  RDPGW_TEST_GROUP: rdp-users
+  RDPGW_TEST_PASSWORD: e2e-Passw0rd
+
+services:
+  dc:
+    build: dc
+    hostname: dc1.example.test
+    environment: *test-env
+    healthcheck:
+      test: ["CMD", "samba-tool", "user", "show", "dave", "-H", "ldap://127.0.0.1", "-U", "Administrator%e2e-Passw0rd"]
+      interval: 2s
+      timeout: 10s
+      retries: 60
+  member:
+    build: member
+    hostname: gw.example.test
+    environment:
+      <<: *test-env
+      RDPGW_TEST_USE_DEFAULT_DOMAIN: "yes"
+    volumes:
+      - ../../../../..:/src:ro
+      - go-cache:/go/pkg/mod
+    working_dir: /src
+    depends_on:
+      dc:
+        condition: service_healthy
+
+volumes:
+  go-cache:

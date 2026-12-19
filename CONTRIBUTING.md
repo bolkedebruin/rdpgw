@@ -77,6 +77,21 @@ The command builds an image from `cmd/auth/ntlm/testdata/integration` and runs t
 with the host name `gw.example.test` and with the short host name `gw`.
 The tests do not cover the user names that winbind reports for the users of a domain.
 
+The tests with the build tag `e2e` run the winbind backend on a member of a Samba Active Directory domain:
+
+```sh
+make test-e2e
+```
+
+- The command needs `docker` with the compose plugin. It builds two images from `cmd/auth/ntlm/testdata/e2e`:
+    a domain controller with test accounts, and a domain member that runs the tests.
+- It runs the tests two times, with `winbind use default domain` set to `yes` and to `no`, and then removes the containers.
+- The tests cover what needs a domain: the user names that winbind reports, `Ntlm.Winbind.AllowedDomains`,
+    the group of `Ntlm.Winbind.RequireMembershipOf`, and accounts that cannot sign in.
+- The two images use Samba from Debian. The container image of rdpgw uses Alpine Linux.
+
+CI does not run `make test-integration` and `make test-e2e`. Run them when you change the winbind backend or the version of go-ntlm.
+
 ## Test with the development stacks
 
 The directory `dev/docker` has compose files that start rdpgw with an RDP host (xrdp) and, for OpenID Connect, with Keycloak as the identity provider (IdP).
