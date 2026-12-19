@@ -30,6 +30,8 @@ type NTLMAuthHandler struct {
 	// pending holds the connections with an NTLM handshake that the
 	// authentication provider may still be waiting on, by net.Conn.
 	pending sync.Map
+	// closing counts the calls of closeSession that still run.
+	closing sync.WaitGroup
 }
 
 // ntlmCloseTimeout bounds the call that tells the authentication provider
@@ -63,6 +65,12 @@ func (h *NTLMAuthHandler) ConnContext(ctx context.Context, c net.Conn) context.C
 // away in the middle of an NTLM handshake, it tells the authentication
 // provider, which can then release what it holds for that handshake
 // instead of waiting for it to expire.
+//
+// The call to the provider runs in its own goroutine. The server calls
+// ConnState on the goroutine of the connection, and for a hijacked
+// connection in the middle of the request, so a slow provider must not
+// hold it. The order of the calls does not matter: a session belongs to
+// one connection, and no later connection uses it again.
 func (h *NTLMAuthHandler) ConnState(c net.Conn, state http.ConnState) {
 	if state != http.StateClosed && state != http.StateHijacked {
 		return
@@ -71,7 +79,8 @@ func (h *NTLMAuthHandler) ConnState(c net.Conn, state http.ConnState) {
 	if !found {
 		return
 	}
-	h.closeSession(nc.(*ntlmConn).session)
+	session := nc.(*ntlmConn).session
+	h.closing.Go(func() { h.closeSession(session) })
 }
 
 func (h *NTLMAuthHandler) closeSession(session string) {
