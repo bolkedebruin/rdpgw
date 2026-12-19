@@ -127,7 +127,7 @@ func (c *localContext) Authenticate(authenticate []byte) (string, bool, error) {
 	username := am.UserName.String()
 	password := c.b.Database.GetPassword(username)
 	if password == "" {
-		log.Printf("NTLM: unknown username specified: %s", username)
+		log.Printf("NTLM: unknown username specified: %s", logName(username))
 		return "", false, nil
 	}
 

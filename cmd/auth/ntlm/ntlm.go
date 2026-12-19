@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -126,6 +127,25 @@ func (h *NTLMAuth) Authenticate(ctx context.Context, message *auth.NtlmRequest) 
 	default:
 		return r, fmt.Errorf("Unexpected NTLM message type %d", messageType)
 	}
+}
+
+// maxLoggedNameLen is the number of characters of a name from the client
+// that go to the log.
+const maxLoggedNameLen = 256
+
+// logName returns a user or domain name from the client in the form for
+// the log: in quotes, with control characters escaped, and cut after
+// maxLoggedNameLen characters. The client chooses these names before it
+// has logged on. A name can be 64 KiB long and can contain a newline.
+func logName(name string) string {
+	n := 0
+	for i := range name {
+		if n == maxLoggedNameLen {
+			return fmt.Sprintf("%q (cut after %d characters)", name[:i], maxLoggedNameLen)
+		}
+		n++
+	}
+	return strconv.Quote(name)
 }
 
 // parseMessageType validates the NTLMSSP signature and returns the

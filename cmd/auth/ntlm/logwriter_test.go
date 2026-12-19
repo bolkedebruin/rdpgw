@@ -135,3 +135,45 @@ func TestWinbindLogsHelperStderr(t *testing.T) {
 		t.Errorf("logged %q, want %q", got, want)
 	}
 }
+
+func TestLogName(t *testing.T) {
+	long := strings.Repeat("é", maxLoggedNameLen)
+	cases := []struct{ name, want string }{
+		{"alice", `"alice"`},
+		{"", `""`},
+		{"a\nb\x00", `"a\nb\x00"`},
+		{long, `"` + long + `"`},
+		{long + "x", `"` + long + `" (cut after 256 characters)`},
+	}
+	for _, tc := range cases {
+		if got := logName(tc.name); got != tc.want {
+			t.Errorf("logName(%q) = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The names in an AUTHENTICATE message can be 64 KiB long. The log line
+// of a rejection must stay short.
+func TestWinbindRejectionLogCutsLongNames(t *testing.T) {
+	b, _ := newFakeWinbind(t)
+	c := negotiated(t, b)
+	long := strings.Repeat("\xff", 0xffff)
+	got := captureLog(t, func() {
+		if _, ok, err := c.Authenticate(authenticateMessage(negotiateOEM, long, long, 24)); err != nil || ok {
+			t.Fatalf("got ok=%v err=%v, want a rejection without error", ok, err)
+		}
+	})
+	if len(got) != 1 || len(got[0]) > 4096 || strings.Count(got[0], "(cut after 256 characters)") != 2 {
+		t.Errorf("%d lines, the first of %d bytes; want one short line with two names that are cut", len(got), len(strings.Join(got, "")))
+	}
+}
+
+// A user name with a newline must not make a second log line.
+func TestLocalUnknownUserLogIsOneLine(t *testing.T) {
+	h := newHandshake(newServer(), "nobody\nNTLM: fake line", "x", "")
+	got := captureLog(t, func() { h.run(t) })
+	want := `NTLM: unknown username specified: "nobody\nNTLM: fake line"`
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("log = %q, want the line %s", got, want)
+	}
+}

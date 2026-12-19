@@ -235,7 +235,7 @@ func (c *winbindContext) Authenticate(authenticate []byte) (string, bool, error)
 		return "", false, fmt.Errorf("winbind: invalid AUTHENTICATE message: %w", err)
 	}
 	if reason := fields.rejectReason(); reason != "" {
-		log.Printf("winbind: authentication of user %q in domain %q rejected: %s", fields.user, fields.domain, reason)
+		log.Printf("winbind: authentication of user %s in domain %s rejected: %s", logName(fields.user), logName(fields.domain), reason)
 		return "", false, nil
 	}
 
@@ -247,14 +247,14 @@ func (c *winbindContext) Authenticate(authenticate []byte) (string, bool, error)
 	case "AF":
 		user, err := c.b.mapUsername(rest)
 		if err != nil {
-			log.Printf("winbind: authentication of user %q in domain %q rejected: %v", fields.user, fields.domain, err)
+			log.Printf("winbind: authentication of user %s in domain %s rejected: %v", logName(fields.user), logName(fields.domain), err)
 			return "", false, nil
 		}
 		return user, true, nil
 	case "NA":
 		// Wrong password, unknown user, disabled account, not a member of
 		// the required group, ... winbind gives the NT_STATUS as reason.
-		log.Printf("winbind: authentication of user %q in domain %q rejected by winbind: %s", fields.user, fields.domain, rest)
+		log.Printf("winbind: authentication of user %s in domain %s rejected by winbind: %s", logName(fields.user), logName(fields.domain), rest)
 		return "", false, nil
 	case "BH":
 		return "", false, fmt.Errorf("winbind: ntlm_auth reported a broken helper state: %s", rest)

@@ -21,6 +21,8 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
   rdpgw tells rdpgw-auth when that connection closes.
   rdpgw-auth drops a handshake when the AUTHENTICATE message does not arrive in 5 seconds (before: 1 minute).
   This applies to the two NTLM backends and needs no configuration.
+- rdpgw-auth writes the name of an unknown NTLM user in quotation marks and cuts it after 256 characters:
+  `NTLM: unknown username specified: "alice"`. Before, a name with a line break made a second log line.
 
 ### Added
 
