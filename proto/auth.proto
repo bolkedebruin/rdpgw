@@ -23,6 +23,9 @@ message NtlmResponse {
   bool authenticated = 1;
   string username = 2;
   string ntlmMessage = 3;
+  // Not used. rdpgw-auth does not set this field and rdpgw does not read
+  // it: a failure is a gRPC error. The field stays so that its number is
+  // not used for something else.
   string error = 4;
 }
 

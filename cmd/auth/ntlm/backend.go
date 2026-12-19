@@ -12,7 +12,8 @@ type Context interface {
 	// Negotiate consumes a raw NTLM NEGOTIATE message and returns the raw
 	// CHALLENGE message to send back to the client.
 	Negotiate(negotiate []byte) (challenge []byte, err error)
-	// Authenticate consumes a raw NTLM AUTHENTICATE message. It returns the
+	// Authenticate consumes a raw NTLM AUTHENTICATE message. NTLMAuth calls
+	// it one time, and only after Negotiate returned no error. It returns the
 	// authenticated user name and true on success. A wrong password or an
 	// unknown user yields ok == false with a nil error; err is reserved for
 	// protocol or infrastructure failures.

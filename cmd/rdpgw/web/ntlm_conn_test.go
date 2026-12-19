@@ -23,10 +23,15 @@ import (
 type recordingAuthServer struct {
 	auth.UnimplementedAuthenticateServer
 	fail bool
+	// hold, if set, keeps each NTLMClose call open until it is closed or
+	// the caller gives up.
+	hold chan struct{}
 
 	mu     sync.Mutex
 	ntlm   []string
 	closed []string
+	// givenUp counts the NTLMClose calls that the caller gave up on.
+	givenUp int
 }
 
 func (f *recordingAuthServer) NTLM(_ context.Context, req *auth.NtlmRequest) (*auth.NtlmResponse, error) {
@@ -48,7 +53,17 @@ func (f *recordingAuthServer) NTLM(_ context.Context, req *auth.NtlmRequest) (*a
 	return &auth.NtlmResponse{Authenticated: true, Username: "alice"}, nil
 }
 
-func (f *recordingAuthServer) NTLMClose(_ context.Context, req *auth.NtlmCloseRequest) (*auth.NtlmCloseResponse, error) {
+func (f *recordingAuthServer) NTLMClose(ctx context.Context, req *auth.NtlmCloseRequest) (*auth.NtlmCloseResponse, error) {
+	if f.hold != nil {
+		select {
+		case <-f.hold:
+		case <-ctx.Done():
+			f.mu.Lock()
+			f.givenUp++
+			f.mu.Unlock()
+			return nil, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closed = append(f.closed, req.Session)
@@ -68,13 +83,15 @@ type ntlmGateway struct {
 	// gone receives every connection the server has let go of, after
 	// the handler's ConnState hook has run for it.
 	gone chan struct{}
+	// handler is the NTLM handler of the server.
+	handler *NTLMAuthHandler
 }
 
 func startNTLMGateway(t *testing.T, provider auth.AuthenticateServer, hooks bool) *ntlmGateway {
 	t.Helper()
 	socket := startAuthServer(t, provider)
 	h := &NTLMAuthHandler{SocketAddress: socket, Timeout: 5, Unauthorized: newAuthMux().SetAuthenticate}
-	g := &ntlmGateway{gone: make(chan struct{}, 16)}
+	g := &ntlmGateway{gone: make(chan struct{}, 16), handler: h}
 
 	ntlm := h.NTLMAuth(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -137,8 +154,16 @@ func (c *ntlmClientConn) request(ntlm bool) int {
 }
 
 // closeAndWait closes the connection and waits until the server has
-// noticed.
+// noticed and has finished its call to the provider, if it made one.
 func (c *ntlmClientConn) closeAndWait(g *ntlmGateway) {
+	c.t.Helper()
+	c.close(g)
+	g.handler.closing.Wait()
+}
+
+// close closes the connection and waits until the server has noticed. The
+// call to the provider can still run.
+func (c *ntlmClientConn) close(g *ntlmGateway) {
 	c.t.Helper()
 	c.conn.Close()
 	select {
@@ -239,6 +264,28 @@ func TestNTLMCloseAfterFailedCall(t *testing.T) {
 	ntlm, closed := provider.sessions()
 	if len(closed) != 1 || closed[0] != ntlm[0] {
 		t.Errorf("NTLM sessions %v, closed sessions %v: want one close", ntlm, closed)
+	}
+}
+
+// A provider that is slow to answer NTLMClose must not hold the goroutine
+// of the connection.
+func TestNTLMCloseDoesNotWaitForProvider(t *testing.T) {
+	provider := &recordingAuthServer{hold: make(chan struct{})}
+	g := startNTLMGateway(t, provider, true)
+
+	c := g.connect(t)
+	if code := c.request(true); code != http.StatusUnauthorized {
+		t.Fatalf("NEGOTIATE: status %d, want 401", code)
+	}
+	// The server lets go of the connection while NTLMClose is still open.
+	c.close(g)
+	close(provider.hold)
+	g.handler.closing.Wait()
+
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if provider.givenUp != 0 || len(provider.closed) != 1 {
+		t.Errorf("NTLMClose: %d answered, %d given up: the connection waited for the provider", len(provider.closed), provider.givenUp)
 	}
 }
 
