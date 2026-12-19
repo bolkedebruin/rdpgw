@@ -13,9 +13,7 @@ import (
 
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
 	"github.com/bolkedebruin/rdpgw/shared/auth"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
 
@@ -76,15 +74,8 @@ func (h *NTLMAuthHandler) ConnState(c net.Conn, state http.ConnState) {
 	h.closeSession(nc.(*ntlmConn).session)
 }
 
-func (h *NTLMAuthHandler) dial() (*grpc.ClientConn, error) {
-	return grpc.Dial(h.SocketAddress, grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
-			return net.Dial(protocolGrpc, addr)
-		}))
-}
-
 func (h *NTLMAuthHandler) closeSession(session string) {
-	conn, err := h.dial()
+	conn, err := dialAuthProvider(h.SocketAddress)
 	if err != nil {
 		log.Printf("Cannot reach authentication provider: %s", err)
 		return
@@ -139,7 +130,7 @@ func (h *NTLMAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, s
 		return false, ""
 	}
 
-	conn, err := h.dial()
+	conn, err := dialAuthProvider(h.SocketAddress)
 	if err != nil {
 		log.Printf("Cannot reach authentication provider: %s", err)
 		http.Error(w, "Server error", http.StatusInternalServerError)

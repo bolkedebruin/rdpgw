@@ -25,6 +25,15 @@ type BasicAuthHandler struct {
 	Unauthorized http.HandlerFunc
 }
 
+// dialAuthProvider connects to the authentication provider (rdpgw-auth)
+// on its unix socket.
+func dialAuthProvider(socket string) (*grpc.ClientConn, error) {
+	return grpc.Dial(socket, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			return net.Dial(protocolGrpc, addr)
+		}))
+}
+
 func (h *BasicAuthHandler) BasicAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		username, password, ok := r.BasicAuth()
@@ -56,10 +65,7 @@ func (h *BasicAuthHandler) authenticate(w http.ResponseWriter, r *http.Request, 
 
         ctx := r.Context()
         
-        conn, err := grpc.Dial(h.SocketAddress, grpc.WithTransportCredentials(insecure.NewCredentials()),
-                grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
-                        return net.Dial(protocolGrpc, addr)
-                }))
+        conn, err := dialAuthProvider(h.SocketAddress)
         if err != nil {
                 log.Printf("Cannot reach authentication provider: %s", err)
                 http.Error(w, "Server error", http.StatusInternalServerError)
