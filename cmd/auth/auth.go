@@ -18,6 +18,7 @@ import (
 	"os"
 	"runtime/debug"
 	"syscall"
+	"time"
 )
 
 const (
@@ -36,18 +37,42 @@ type AuthServiceImpl struct {
 	auth.UnimplementedAuthenticateServer
 
 	serviceName string
-	ntlm *ntlm.NTLMAuth
+	ntlm        *ntlm.NTLMAuth
 }
 
 var conf config.Configuration
 var _ auth.AuthenticateServer = (*AuthServiceImpl)(nil)
 
-func NewAuthService(serviceName string, database database.Database) auth.AuthenticateServer {
+func NewAuthService(serviceName string, backend ntlm.Backend) auth.AuthenticateServer {
 	s := &AuthServiceImpl{
 		serviceName: serviceName,
-		ntlm: ntlm.NewNTLMAuth(database),
+		ntlm:        ntlm.NewNTLMAuthWithBackend(backend),
 	}
 	return s
+}
+
+// newNtlmBackend picks the NTLM verifier from the configuration: the
+// in-process verifier fed by the Users list, or Samba's ntlm_auth helper
+// which asks the Active Directory domain controller via winbindd.
+func newNtlmBackend(conf config.Configuration) ntlm.Backend {
+	switch conf.Ntlm.Backend {
+	case config.NtlmBackendWinbind:
+		w := conf.Ntlm.Winbind
+		log.Printf("NTLM: using winbind backend (%s)", w.NtlmAuthPath)
+		if len(conf.Users) > 0 {
+			log.Printf("NTLM: warning: Users list is ignored with the winbind backend")
+		}
+		return &ntlm.WinbindBackend{
+			NtlmAuthPath:        w.NtlmAuthPath,
+			RequireMembershipOf: w.RequireMembershipOf,
+			Timeout:             time.Duration(w.Timeout) * time.Second,
+			AllowedDomains:      w.AllowedDomains,
+			MaxHelpers:          w.MaxHelpers,
+		}
+	default:
+		log.Printf("NTLM: using file backend with %d user(s)", len(conf.Users))
+		return ntlm.NewLocalBackend(database.NewConfig(conf.Users))
+	}
 }
 
 func (s *AuthServiceImpl) Authenticate(ctx context.Context, message *auth.UserPass) (*auth.AuthResponse, error) {
@@ -94,7 +119,7 @@ func (s *AuthServiceImpl) Authenticate(ctx context.Context, message *auth.UserPa
 }
 
 func (s *AuthServiceImpl) NTLM(ctx context.Context, message *auth.NtlmRequest) (*auth.NtlmResponse, error) {
-	r, err := s.ntlm.Authenticate(message)
+	r, err := s.ntlm.Authenticate(ctx, message)
 
 	if err != nil {
 		log.Printf("[%s] NTLM failed: %s", message.Session, err)
@@ -105,6 +130,12 @@ func (s *AuthServiceImpl) NTLM(ctx context.Context, message *auth.NtlmRequest) (
 	}
 
 	return r, err
+}
+
+// NTLMClose drops the NTLM handshake of a session whose client is gone.
+func (s *AuthServiceImpl) NTLMClose(ctx context.Context, message *auth.NtlmCloseRequest) (*auth.NtlmCloseResponse, error) {
+	s.ntlm.Close(message.Session)
+	return &auth.NtlmCloseResponse{}, nil
 }
 
 func main() {
@@ -119,6 +150,12 @@ func main() {
 	}
 
 	conf = config.Load(opts.ConfigFile)
+	backend := newNtlmBackend(conf)
+	if w, ok := backend.(*ntlm.WinbindBackend); ok {
+		if err := w.CheckRequiredGroup(); err != nil {
+			log.Fatalf("Invalid configuration: %v", err)
+		}
+	}
 
 	log.Printf("Starting auth server on %s", opts.SocketAddr)
 	cleanup := func() {
@@ -144,8 +181,7 @@ func main() {
 	listener = newGatedListener(listener, allowedUIDs, opts.AllowGID)
 
 	server := grpc.NewServer(grpc.UnaryInterceptor(recoverPanic))
-	db := database.NewConfig(conf.Users)
-	service := NewAuthService(opts.ServiceName, db)
+	service := NewAuthService(opts.ServiceName, backend)
 	auth.RegisterAuthenticateServer(server, service)
 	server.Serve(listener)
 }

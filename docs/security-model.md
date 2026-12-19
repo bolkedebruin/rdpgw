@@ -46,7 +46,7 @@ You set the mode in [`Server.Authentication`](configuration.md#serverauthenticat
 | `header` | A reverse proxy authenticates the user and sends the user name in a header. | The header, only if the request comes from an address in `Header.TrustedProxies`. rdpgw does not start if that list is empty. |
 | `kerberos` | The client sends a Kerberos ticket (SPNEGO, `Negotiate`). | The ticket, with the keytab in `Kerberos.Keytab`. |
 | `local` | The client sends the user name and the password (HTTP Basic). | rdpgw-auth asks PAM to authenticate the user and to check the account. rdpgw does not start with `local` and `Server.Tls: disable`. |
-| `ntlm` | The client does the NTLM handshake. | rdpgw-auth checks the NTLM response against the password in its configuration file. |
+| `ntlm` | The client does the NTLM handshake. | rdpgw-auth checks the NTLM response against the password in its configuration file. With the [winbind backend](ntlm-winbind.md), a domain controller checks it. |
 
 When `openid` or `header` is the only mode, the gateway endpoint does not ask for HTTP authentication.
 The PAA token is then the only proof of identity on that endpoint.
@@ -163,8 +163,9 @@ To enforce a redirection policy, set the same policy on the RDP host as well.
 - **A compromised IdP, KDC, PAM back end or reverse proxy.** rdpgw accepts their decisions.
 - **A copied RDP file.** The RDP file holds a token that is valid for 5 minutes. Treat the file as a credential: do not share it, and keep `Security.VerifyClientIp` set to `true`.
 - **Password guessing.** Limit failed sign-in attempts in the IdP, in PAM (for example `pam_faillock`) or in the reverse proxy.
-- **Weaknesses of NTLM.** Microsoft deprecated NTLM. rdpgw-auth must keep the NTLM passwords as plain text, because the NTLM check needs them.
-  See [NTLM authentication](ntlm-authentication.md).
+- **Weaknesses of NTLM.** Microsoft deprecated NTLM. With the user file, rdpgw-auth must keep the NTLM passwords as plain text, because the NTLM check needs them.
+  With the winbind backend, rdpgw-auth keeps no passwords, but it does not protect against NTLM relay.
+  See [NTLM authentication](ntlm-authentication.md) and [NTLM with Active Directory (winbind)](ntlm-winbind.md#security-notes).
 - **Attacks on the RDP host.** After the channel opens, rdpgw relays all bytes. Keep the RDP hosts updated and require NLA.
 - **Lateral movement with `any` and `Server.AllowPrivateDestinations: true`.** Every authenticated user can then reach every internal host on an allowed port.
   Use a firewall to limit the hosts that rdpgw can reach.

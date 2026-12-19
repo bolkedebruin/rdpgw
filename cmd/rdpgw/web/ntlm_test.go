@@ -78,8 +78,8 @@ func (f *fakeAuthServer) Authenticate(context.Context, *auth.UserPass) (*auth.Au
 	return f.basic, nil
 }
 
-// startFakeAuthServer serves f on a unix socket and returns its path.
-func startFakeAuthServer(t *testing.T, f *fakeAuthServer) string {
+// startAuthServer serves f on a unix socket and returns its path.
+func startAuthServer(t *testing.T, f auth.AuthenticateServer) string {
 	t.Helper()
 	socket := filepath.Join(t.TempDir(), "auth.sock")
 	l, err := net.Listen("unix", socket)
@@ -111,7 +111,7 @@ func notCalled(t *testing.T) http.HandlerFunc {
 // 401: the Windows App is not offered Negotiate, and Basic is offered when
 // it is enabled.
 func TestNTLMAuthUnauthorizedUsesAuthMux(t *testing.T) {
-	socket := startFakeAuthServer(t, &fakeAuthServer{ntlm: &auth.NtlmResponse{Authenticated: false}})
+	socket := startAuthServer(t, &fakeAuthServer{ntlm: &auth.NtlmResponse{Authenticated: false}})
 	h := &NTLMAuthHandler{SocketAddress: socket, Timeout: 5, Unauthorized: newAuthMux().SetAuthenticate}
 
 	cases := []struct {
@@ -146,7 +146,7 @@ func TestNTLMAuthUnauthorizedUsesAuthMux(t *testing.T) {
 
 // The NTLM challenge is sent back under the scheme the client used.
 func TestNTLMAuthChallengeEchoesScheme(t *testing.T) {
-	socket := startFakeAuthServer(t, &fakeAuthServer{ntlm: &auth.NtlmResponse{NtlmMessage: "TlRMTVNTUAAC"}})
+	socket := startAuthServer(t, &fakeAuthServer{ntlm: &auth.NtlmResponse{NtlmMessage: "TlRMTVNTUAAC"}})
 	h := &NTLMAuthHandler{SocketAddress: socket, Timeout: 5, Unauthorized: newAuthMux().SetAuthenticate}
 
 	for _, scheme := range []string{SchemeNTLM, SchemeNegotiate} {
@@ -164,7 +164,7 @@ func TestNTLMAuthChallengeEchoesScheme(t *testing.T) {
 
 // A failed Basic login also gets the offers of the initial 401.
 func TestBasicAuthUnauthorizedUsesAuthMux(t *testing.T) {
-	socket := startFakeAuthServer(t, &fakeAuthServer{basic: &auth.AuthResponse{Authenticated: false}})
+	socket := startAuthServer(t, &fakeAuthServer{basic: &auth.AuthResponse{Authenticated: false}})
 	h := &BasicAuthHandler{SocketAddress: socket, Timeout: 5, Unauthorized: newAuthMux().SetAuthenticate}
 
 	req := httptest.NewRequest("GET", "/remoteDesktopGateway/", nil)

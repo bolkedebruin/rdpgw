@@ -17,6 +17,22 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 - rdpgw keeps `use redirection server name` when it is set in the RDP template. It is not written by default.
   The setting is now a known URL override key, so a request that uses it returns `400 Bad Request` unless
   `Client.RdpOverridableKeys` allows it. Before, rdpgw ignored the URL parameter.
+- An NTLM handshake belongs to the client connection on which it started.
+  rdpgw tells rdpgw-auth when that connection closes.
+  rdpgw-auth drops a handshake when the AUTHENTICATE message does not arrive in 5 seconds (before: 1 minute).
+  This applies to the two NTLM backends and needs no configuration.
+- rdpgw-auth writes the name of an unknown NTLM user in quotation marks and cuts it after 256 characters:
+  `NTLM: unknown username specified: "alice"`. Before, a name with a line break made a second log line.
+
+### Added
+
+- rdpgw-auth can verify NTLM sign-ins with Active Directory through Samba winbind (`Ntlm.Backend: winbind`).
+  rdpgw-auth gives the handshake to `ntlm_auth` and keeps no passwords.
+  New settings: `Ntlm.Backend` (default `file`, the behavior before this change), `Ntlm.Winbind.NtlmAuthPath`,
+  `Ntlm.Winbind.RequireMembershipOf` (required with the winbind backend), `Ntlm.Winbind.AllowedDomains`,
+  `Ntlm.Winbind.Timeout` and `Ntlm.Winbind.MaxHelpers`.
+  The backend refuses anonymous sign-ins, machine accounts and NTLMv1.
+  See [docs/ntlm-winbind.md](docs/ntlm-winbind.md).
 
 ### Fixed
 

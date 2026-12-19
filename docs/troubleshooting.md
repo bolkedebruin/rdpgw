@@ -384,9 +384,10 @@ Fix:
 
 Verify: rdpgw-auth writes `[<session>] User: <name> authenticated using NTLM`.
 
-### `NTLM: unknown username specified: <name>`
+### `NTLM: unknown username specified: "<name>"`
 
 Cause: the user name is not in the `Users` list of `rdpgw-auth.yaml`.
+rdpgw-auth writes the name in quotation marks and cuts it after 256 characters.
 If `<name>` is not readable text, the client sent the name in OEM encoding. rdpgw-auth reads only Unicode names. `curl --ntlm` does this, for example.
 
 Fix:

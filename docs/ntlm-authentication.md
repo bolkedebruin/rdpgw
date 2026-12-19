@@ -4,6 +4,9 @@ With NTLM, the client signs in to the gateway with a user name and a password.
 rdpgw sends the NTLM messages to the helper program rdpgw-auth.
 rdpgw-auth verifies the password with a user file. The client does not download an RDP file from rdpgw.
 
+rdpgw-auth can also verify the password with Microsoft Active Directory, and then it keeps no passwords.
+For that backend, see [NTLM with Active Directory (winbind)](ntlm-winbind.md). This page is for the user file.
+
 Use this mode only for clients that cannot use Kerberos or OpenID Connect.
 Examples are the Windows App on macOS, iOS and Android, and Windows clients outside a domain.
 The Windows Remote Desktop client (mstsc) and the Windows App support NTLM.
@@ -25,8 +28,9 @@ or [OpenID Connect](openid-authentication.md).
 
 ## Limits of this mode
 
-- rdpgw-auth keeps the passwords in plain text. The NTLMv2 protocol needs the password on the server side.
-- rdpgw-auth has its own user list. It does not use Active Directory or PAM.
+- With the user file, rdpgw-auth keeps the passwords in plain text. The NTLMv2 protocol needs the password on the server side.
+- With the user file, rdpgw-auth has its own user list. It does not use PAM.
+    To use the accounts of Active Directory, see [NTLM with Active Directory (winbind)](ntlm-winbind.md).
 - NTLM needs the NTLM requests of a client on one connection from the proxy to rdpgw.
     NTLM does not work behind nginx (`http` mode), Caddy or Traefik.
     It works with HAProxy `mode http` and with TCP or TLS passthrough.
@@ -50,6 +54,11 @@ or [OpenID Connect](openid-authentication.md).
 5. The client sends an NTLM AUTHENTICATE message on the same connection.
     rdpgw-auth verifies the NTLMv2 response with the password of the user in its user file.
 6. If the password is correct, rdpgw connects the client to the RDP host.
+
+A handshake belongs to the client connection on which it started.
+rdpgw-auth deletes the state of a handshake after each AUTHENTICATE message, also after a failed sign-in.
+It also deletes the state when the client connection closes, and when the AUTHENTICATE message does not arrive in 5 seconds.
+A client that tries again starts a new handshake.
 
 ## Configure rdpgw-auth
 
@@ -241,6 +250,7 @@ For the full trust model, see the [security model](security-model.md).
 
 ## Related pages
 
+- [NTLM with Active Directory (winbind)](ntlm-winbind.md), which verifies the passwords with a domain controller
 - [Kerberos authentication](kerberos-authentication.md), the preferred mode for domain clients
 - [PAM authentication](pam-authentication.md), which uses the same rdpgw-auth program
 - [Reverse proxy](reverse-proxy.md)

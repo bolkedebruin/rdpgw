@@ -18,7 +18,7 @@ Microsoft RD Gateway, with access policies.
     - OpenID Connect (the default). Users sign in to your identity provider (IdP) in a browser and
       download an RDP file with a short-lived token. Multi-factor authentication comes from the IdP.
     - Kerberos, with a built-in KDC proxy. Clients do not need a direct connection to the KDC.
-    - NTLM, with users in a file. Microsoft has deprecated NTLM, and rdpgw supports it for
+    - NTLM, with users in a file or in Active Directory (through Samba winbind). Microsoft has deprecated NTLM, and rdpgw supports it for
       compatibility only. Prefer Kerberos or OpenID Connect where your clients support them.
     - Local (PAM) over HTTP Basic, for clients that support Basic authentication.
     - Header authentication, for a reverse proxy that signs in the users, for example Microsoft Entra
@@ -73,7 +73,7 @@ Start at the [documentation home](docs/index.md).
 | Type | Pages |
 |---|---|
 | Tutorial | [Getting started](docs/getting-started.md) |
-| How-to guides | [OpenID Connect](docs/openid-authentication.md), [Kerberos](docs/kerberos-authentication.md), [NTLM](docs/ntlm-authentication.md), [PAM (local)](docs/pam-authentication.md), [Header authentication](docs/header-authentication.md), [Microsoft Entra application proxy](docs/ms-app-proxy-deployment.md), [Reverse proxy](docs/reverse-proxy.md), [RDP file templates](docs/rdp-file-templates.md) |
+| How-to guides | [OpenID Connect](docs/openid-authentication.md), [Kerberos](docs/kerberos-authentication.md), [NTLM](docs/ntlm-authentication.md), [NTLM with Active Directory (winbind)](docs/ntlm-winbind.md), [PAM (local)](docs/pam-authentication.md), [Header authentication](docs/header-authentication.md), [Microsoft Entra application proxy](docs/ms-app-proxy-deployment.md), [Reverse proxy](docs/reverse-proxy.md), [RDP file templates](docs/rdp-file-templates.md) |
 | Reference | [Configuration](docs/configuration.md), [Clients](docs/clients.md), [Troubleshooting](docs/troubleshooting.md), [Example configurations](examples/README.md) |
 | Explanation | [Architecture](docs/architecture.md), [Security model](docs/security-model.md) |
 | Releases | [Upgrading](UPGRADING.md), [Changelog](CHANGELOG.md) |

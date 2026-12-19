@@ -58,6 +58,24 @@ mod:
 .PHONY: test
 test:
 	go test -cover -v ./...
+
+# Runs the winbind backend against Samba's real ntlm_auth in a container
+# (no domain controller needed), once with a fully qualified and once with
+# a short host name. Uses docker; set DOCKER to use another container tool
+# with the same command line, for example: make test-integration DOCKER=podman
+NTLM_INTEGRATION_IMAGE ?= rdpgw-ntlm-integration
+DOCKER ?= docker
+
+.PHONY: test-integration
+test-integration:
+	$(DOCKER) build -t $(NTLM_INTEGRATION_IMAGE) cmd/auth/ntlm/testdata/integration
+	@set -e; for host in gw.example.test gw; do \
+		case $$host in *.*) domain=$${host#*.} ;; *) domain= ;; esac; \
+		echo "== host name $$host"; \
+		$(DOCKER) run --rm --hostname $$host -e RDPGW_TEST_DNS_DOMAIN=$$domain \
+			-v '$(CURDIR)':/src:ro -w /src $(NTLM_INTEGRATION_IMAGE) \
+			go test -tags integration -run Integration -count=1 -v ./cmd/auth/ntlm/; \
+	done
 # ------------------------------------------------------------------------------
 #  clean
 

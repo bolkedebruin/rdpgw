@@ -23,9 +23,20 @@ message NtlmResponse {
   bool authenticated = 1;
   string username = 2;
   string ntlmMessage = 3;
+  string error = 4;
+}
+
+message NtlmCloseRequest {
+  string session = 1;
+}
+
+message NtlmCloseResponse {
 }
 
 service Authenticate {
   rpc Authenticate (UserPass) returns (AuthResponse) {}
   rpc NTLM (NtlmRequest) returns (NtlmResponse) {}
+  // NTLMClose ends the NTLM handshake of a session that will not be
+  // completed, for instance because the client's connection was closed.
+  rpc NTLMClose (NtlmCloseRequest) returns (NtlmCloseResponse) {}
 }

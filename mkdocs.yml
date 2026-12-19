@@ -33,6 +33,7 @@ nav:
           - OpenID Connect: openid-authentication.md
           - Kerberos: kerberos-authentication.md
           - NTLM: ntlm-authentication.md
+          - NTLM with Active Directory (winbind): ntlm-winbind.md
           - PAM (local users): pam-authentication.md
           - Header (reverse proxy): header-authentication.md
       - Microsoft Entra application proxy: ms-app-proxy-deployment.md

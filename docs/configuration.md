@@ -769,7 +769,7 @@ rdpgw refuses a download with a query parameter that is an RDP setting but not i
 rdpgw-auth reads a YAML file. The default path is `rdpgw-auth.yaml` in the working directory. Use `--conf` to set a different path.
 If the file does not exist, rdpgw-auth logs `Config file rdpgw-auth.yaml not found, skipping config file` and continues without users.
 rdpgw-auth stops when it cannot parse the file. Message: `Error loading config from file: <error>`.
-Write the section name `Users` exactly as shown. With a different spelling, rdpgw-auth starts without users and does not log a message.
+Write the section names `Users` and `Ntlm` exactly as shown. With a different spelling, rdpgw-auth ignores the section and does not log a message.
 
 `Users` is the list of users for NTLM authentication. rdpgw-auth does not use this list for PAM (local) authentication.
 
@@ -795,6 +795,67 @@ Each entry of `Users` holds the user name and the password of one user for NTLM 
 - Default: empty
 
 `Users[].Password` is the password of the user, in plain text. rdpgw-auth refuses a user with an empty password.
+
+`Ntlm` selects how rdpgw-auth verifies NTLM sign-ins.
+
+The `Ntlm` section has the backend for NTLM authentication and the settings of the winbind backend. rdpgw-auth reads the Ntlm.Winbind keys only when [`Ntlm.Backend`](#ntlmbackend) is `winbind`. For the procedure, see [NTLM with Active Directory (winbind)](ntlm-winbind.md).
+
+| Key | Type | Default |
+|---|---|---|
+| [`Ntlm.Backend`](#ntlmbackend) | string | `file` |
+| [`Ntlm.Winbind.NtlmAuthPath`](#ntlmwinbindntlmauthpath) | string | `/usr/bin/ntlm_auth` |
+| [`Ntlm.Winbind.RequireMembershipOf`](#ntlmwinbindrequiremembershipof) (required) | string | empty |
+| [`Ntlm.Winbind.Timeout`](#ntlmwinbindtimeout) | integer | `4` |
+| [`Ntlm.Winbind.AllowedDomains`](#ntlmwinbindalloweddomains) | list of strings | empty list |
+| [`Ntlm.Winbind.MaxHelpers`](#ntlmwinbindmaxhelpers) | integer | `64` |
+
+### `Ntlm.Backend`
+
+- Type: string
+- Default: `file`
+
+`Ntlm.Backend` selects how rdpgw-auth verifies an NTLM sign-in:
+
+- `file`: rdpgw-auth verifies the password with the `Users` list.
+- `winbind`: rdpgw-auth gives the handshake to the Samba program `ntlm_auth`, and a domain controller verifies the password. rdpgw-auth then ignores the `Users` list.
+
+rdpgw-auth does not start with a different value.
+
+### `Ntlm.Winbind.NtlmAuthPath`
+
+- Type: string
+- Default: `/usr/bin/ntlm_auth`
+
+`Ntlm.Winbind.NtlmAuthPath` is the path of the Samba program `ntlm_auth`. With the winbind backend, rdpgw-auth does not start if the path is not a regular file that is executable.
+
+### `Ntlm.Winbind.RequireMembershipOf`
+
+- Type: string
+- Default: empty
+- Required: With the winbind backend.
+
+`Ntlm.Winbind.RequireMembershipOf` is the group whose members can sign in. rdpgw-auth gives the value to `ntlm_auth` as `--require-membership-of`. Write the SID of the group or `DOMAIN\Group`. rdpgw-auth does not start with a different form, or when winbind answers that the group does not exist.
+
+### `Ntlm.Winbind.Timeout`
+
+- Type: integer
+- Default: `4`
+
+`Ntlm.Winbind.Timeout` is the time in seconds that rdpgw-auth waits for each answer of `ntlm_auth`. The value must be more than 0. Keep it below [`Server.BasicAuthTimeout`](#serverbasicauthtimeout) of rdpgw.
+
+### `Ntlm.Winbind.AllowedDomains`
+
+- Type: list of strings
+- Default: empty list
+
+`Ntlm.Winbind.AllowedDomains` is the list of the NetBIOS names of the domains whose users can sign in when winbind reports them as `DOMAIN\user`. rdpgw gets the user name without the domain. rdpgw-auth refuses the users of other domains. rdpgw-auth always accepts a user name that winbind reports without a domain.
+
+### `Ntlm.Winbind.MaxHelpers`
+
+- Type: integer
+- Default: `64`
+
+`Ntlm.Winbind.MaxHelpers` is the maximum number of NTLM handshakes in progress at one time. Each handshake uses one `ntlm_auth` process. A new handshake above this number fails immediately. The value must be more than 0.
 
 ## rdpgw-auth command-line flags
 
