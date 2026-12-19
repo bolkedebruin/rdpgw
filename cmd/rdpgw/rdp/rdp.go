@@ -133,7 +133,25 @@ func NewBuilderFromFile(filename string) (*Builder, error) {
 	return &Builder{
 		Settings: c,
 		Metadata: metadata,
+		forced:   fieldsInTemplate(&c, k.Keys()),
 	}, nil
+}
+
+// fieldsInTemplate returns the names of the settings that a template defines.
+// They are always serialized, even when the value equals the default, because
+// the client's own default can differ. Keys are matched regardless of case,
+// as they are when the template is decoded.
+func fieldsInTemplate(st interface{}, keys []string) map[string]struct{} {
+	found := make(map[string]struct{})
+	for _, f := range structs.New(st).Fields() {
+		for _, k := range keys {
+			if strings.EqualFold(f.Tag("rdp"), k) {
+				found[f.Name()] = struct{}{}
+				break
+			}
+		}
+	}
+	return found
 }
 
 func (rb *Builder) String() string {
