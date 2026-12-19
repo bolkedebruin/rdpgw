@@ -2,8 +2,8 @@ github.com/andrewheberle/rdpsign v1.1.0 h1:MsbKC4bh+3SPLLE7LOgbzlAWRDaL+dT3BDwrZ
 github.com/andrewheberle/rdpsign v1.1.0/go.mod h1:TnJi7wVC0y+EhpEBpgoeX1kH+ZY3wlX58eX9J4h4AqU=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
-github.com/bolkedebruin/go-ntlm v0.0.0-20261219160639-51f01c2c1092 h1:3Ye1FQbBuRSC/4mZ1LkQEJ6yFhgJDv3fBocJyFSXXPs=
-github.com/bolkedebruin/go-ntlm v0.0.0-20261219160639-51f01c2c1092/go.mod h1:2Tebo9gwEGobV67Bvb5LT6D3T4W9RWDoPaiObTluqXM=
+github.com/bolkedebruin/go-ntlm v0.0.0-20261219162243-3ec67d038925 h1:VQiljtSZ5VoWurzrdI1HSEZ1rhNmMMQXGxehpWV439Y=
+github.com/bolkedebruin/go-ntlm v0.0.0-20261219162243-3ec67d038925/go.mod h1:2Tebo9gwEGobV67Bvb5LT6D3T4W9RWDoPaiObTluqXM=
 github.com/bolkedebruin/gokrb5/v8 v8.5.0 h1:EfrRNnWRdBDYdZv3LbPTd3X1LxOILD0bIhj1A/5pCbk=
 github.com/bolkedebruin/gokrb5/v8 v8.5.0/go.mod h1:OCqMOcExydL6RpWJuTZBNu9p4XC4VHQF9xbstR84PnQ=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=

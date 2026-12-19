@@ -67,4 +67,4 @@ require (
 // - https://github.com/m7913d/go-ntlm/pull/6: the CHALLENGE ignored the
 //   client's flags and sent DATAGRAM, which the Windows App rejects.
 // - Bounds checks in the message parsers (fork only for now).
-replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261219160639-51f01c2c1092
+replace github.com/m7913d/go-ntlm => github.com/bolkedebruin/go-ntlm v0.0.0-20261219162243-3ec67d038925
