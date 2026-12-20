@@ -262,6 +262,42 @@ body {
     transition: width 0.3s ease;
 }
 
+.search {
+    margin-bottom: 1.5rem;
+}
+
+.search input {
+    width: 100%;
+    padding: 0.75rem 1rem;
+    font-size: 1rem; /* 16px or more keeps iOS from zooming in */
+    color: var(--foreground);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+}
+
+.search input:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.search-count {
+    margin-top: 0.4rem;
+    min-height: 1.2em;
+    font-size: 0.85rem;
+    color: var(--muted-foreground);
+}
+
+.no-results {
+    text-align: center;
+    color: var(--muted-foreground);
+    margin-bottom: 2rem;
+}
+
+[hidden] {
+    display: none !important;
+}
+
 /* Responsive design */
 @media (max-width: 768px) {
     .header {

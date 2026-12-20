@@ -27,9 +27,16 @@
             <div class="error" id="error"></div>
             <div class="success" id="success"></div>
 
+            <div class="search" id="searchBox" hidden>
+                <input type="search" id="serverSearch" placeholder="Search servers" aria-label="Search servers" autocomplete="off" spellcheck="false">
+                <div class="search-count" id="searchCount" role="status" aria-live="polite"></div>
+            </div>
+
             <div class="servers-grid" id="serversGrid">
                 <!-- Servers will be loaded here -->
             </div>
+
+            <div class="no-results" id="noResults" hidden>No server matches your search.</div>
 
             <div class="loading" id="loading">
                 {{.PreparingMessage}}
