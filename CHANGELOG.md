@@ -9,6 +9,10 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 ## [Unreleased]
 
+### Fixed
+
+- The web page shows the name and the description of a host as text. Before, it put them into the page as HTML, so a host name with markup was run by the browser.
+
 ## [3.2.0] - 2026-12-20
 
 ### Changed

@@ -92,17 +92,29 @@ function renderServers(servers) {
             connectToServer(server, connectButton);
         };
 
-        card.innerHTML = `
-            <div class="server-content">
-                <div class="server-icon">
-                    <img src="/assets/connect.svg" alt="Connect" />
-                </div>
-                <div class="server-info">
-                    <div class="server-name">${server.name}</div>
-                    <div class="server-description">${server.description}</div>
-                </div>
-            </div>
-        `;
+        const content = document.createElement('div');
+        content.className = 'server-content';
+
+        const icon = document.createElement('div');
+        icon.className = 'server-icon';
+        const img = document.createElement('img');
+        img.src = '/assets/connect.svg';
+        img.alt = 'Connect';
+        icon.appendChild(img);
+
+        // Text is set with textContent, so a host name cannot add markup.
+        const info = document.createElement('div');
+        info.className = 'server-info';
+        const name = document.createElement('div');
+        name.className = 'server-name';
+        name.textContent = server.name;
+        const description = document.createElement('div');
+        description.className = 'server-description';
+        description.textContent = server.description || '';
+        info.append(name, description);
+
+        content.append(icon, info);
+        card.appendChild(content);
 
         card.appendChild(connectButton);
         grid.appendChild(card);
