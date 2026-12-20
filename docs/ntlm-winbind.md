@@ -172,7 +172,7 @@ rdpgw runs in a third container, from the image of rdpgw. The computer that runs
 1. Write a `Dockerfile`:
 
     ```dockerfile
-    FROM bolkedebruin/rdpgw:latest
+    FROM bolkedebruin/rdpgw:v3.2.0
     USER 0
     RUN apk add --no-cache samba-winbind-clients samba-winbind samba-common-tools && \
         addgroup -g 1002 winbindd_priv && \
@@ -180,7 +180,7 @@ rdpgw runs in a third container, from the image of rdpgw. The computer that runs
     USER 1001
     ```
 
-    - Use a tag of rdpgw that contains the winbind backend: `latest`, or a release after `v3.1.5`.
+    - Use a tag of rdpgw that contains the winbind backend: `v3.2.0` or later.
     - `samba-winbind-clients` contains `ntlm_auth` and `wbinfo`. rdpgw-auth needs only this package.
     - `samba-winbind` contains `winbindd`, and `samba-common-tools` contains `net` for the domain join.
     - The directory of the privileged pipe belongs to the group `winbindd_priv`.
@@ -238,7 +238,7 @@ rdpgw runs in a third container, from the image of rdpgw. The computer that runs
           winbindd:
             condition: service_healthy
       rdpgw:
-        image: bolkedebruin/rdpgw:latest
+        image: bolkedebruin/rdpgw:v3.2.0
         ports:
           - "443:9443"
         volumes:

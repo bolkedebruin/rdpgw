@@ -9,6 +9,8 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-20
+
 ### Changed
 
 - The documentation is now a site with tutorials, how-to guides, reference and explanation pages.
@@ -23,9 +25,12 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
   This applies to the two NTLM backends and needs no configuration.
 - rdpgw-auth writes the name of an unknown NTLM user in quotation marks and cuts it after 256 characters:
   `NTLM: unknown username specified: "alice"`. Before, a name with a line break made a second log line.
+- `google.golang.org/grpc` v1.83.2 and a newer `go-ntlm`. (#239, #244, #245)
 
 ### Added
 
+- `Security.ClientIpPrefixV4` and `Security.ClientIpPrefixV6` make `Security.VerifyClientIp` compare only the first bits of the client address.
+  Use them for clients behind carrier-grade NAT. The default is an exact comparison, as before. (#223)
 - rdpgw-auth can verify NTLM sign-ins with Active Directory through Samba winbind (`Ntlm.Backend: winbind`).
   rdpgw-auth gives the handshake to `ntlm_auth` and keeps no passwords.
   New settings: `Ntlm.Backend` (default `file`, the behavior before this change), `Ntlm.Winbind.NtlmAuthPath`,
@@ -172,7 +177,8 @@ This is a security-hardening release. A 2.x configuration can need changes befor
 - Malformed packets, concurrent connection tracking and short `Authorization` headers no longer crash the gateway. (#186)
 - The gateway access token is smaller, does not contain the IdP access token, and has its own audience. (#187)
 
-[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.1.5...HEAD
+[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.2.0
 [3.1.5]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.5
 [3.1.4]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.4
 [3.1.3]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.3

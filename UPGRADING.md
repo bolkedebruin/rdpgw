@@ -4,6 +4,38 @@ Read the sections for each release between your version and the new version.
 Each section starts with an "Applies to" line. If the line does not match your deployment, you can skip the section.
 [CHANGELOG.md](CHANGELOG.md) lists all changes.
 
+## Upgrading from 3.1.5 to 3.2.0
+
+### RDP files contain all settings of the template
+
+Applies to: deployments with `Client.Defaults`.
+
+rdpgw writes each known setting of the RDP template to the RDP file.
+Before, rdpgw left out a setting when its value was the same as the default of rdpgw, and the client used its own default.
+Make sure that the template contains only the settings that you want, with the correct values.
+
+### `HostSelection: signed` requires `Caps.TokenAuth`
+
+Applies to: deployments with `Server.HostSelection: signed`.
+
+The gateway now accepts connections in this mode. Before, it refused all of them.
+rdpgw does not start with `signed` when `Caps.TokenAuth` is false.
+Write each host in `Server.Hosts` and in the signed token with the port, for example `rdphost.example.com:3389`.
+
+### The URL parameter `use redirection server name` needs permission
+
+Applies to: deployments where the `/connect` URL contains this RDP setting.
+
+rdpgw now knows this setting. A request that uses it returns `400 Bad Request`, unless `Client.RdpOverridableKeys` contains it.
+Before, rdpgw ignored the parameter.
+
+### The log line for an unknown NTLM user is different
+
+Applies to: deployments where a program reads the log of rdpgw-auth, for example fail2ban.
+
+rdpgw-auth writes the user name in quotation marks: `NTLM: unknown username specified: "alice"`.
+Change the filter of the program.
+
 ## Upgrading from 3.1.3 to 3.1.4
 
 ### Environment values with spaces
