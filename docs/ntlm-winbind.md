@@ -194,6 +194,8 @@ rdpgw runs in a third container, from the image of rdpgw. The computer that runs
 
 3. Write `smb.conf` as in step 3 of [Join the computer to the domain](#join-the-computer-to-the-domain).
 4. Write `rdpgw-auth.yaml` as in [Configure rdpgw-auth](#configure-rdpgw-auth), and `rdpgw.yaml` as in [Configure rdpgw](ntlm-authentication.md#configure-rdpgw).
+    In `rdpgw.yaml`, set `Server.Port: 9443`. rdpgw runs as UID 1001, and Podman does not let this user open a port below 1024 in the container.
+    The compose file connects port 443 of the computer to port 9443.
 5. Write `compose.yaml`. Replace `gw.example.com` with the host name of the gateway in the domain.
     Replace `192.0.2.10` with the address of a DNS server of the domain:
 
@@ -238,7 +240,7 @@ rdpgw runs in a third container, from the image of rdpgw. The computer that runs
       rdpgw:
         image: bolkedebruin/rdpgw:latest
         ports:
-          - "443:443"
+          - "443:9443"
         volumes:
           - ./rdpgw.yaml:/opt/rdpgw/rdpgw.yaml:ro
           - ./gateway.crt:/etc/rdpgw/gateway.crt:ro
