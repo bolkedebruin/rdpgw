@@ -40,6 +40,9 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 - With `Server.HostSelection: unsigned`, a `host` query parameter with the user name filled in now matches a `Server.Hosts` entry that contains `{{ preferred_username }}`. (#222)
 - Settings written in the `Client.Defaults` RDP template are kept in the generated file even when they equal rdpgw's built-in default. (#131)
+- `Server.HostSelection: signed` works. Before, the gateway refused every connection in this mode.
+  The entry in `Server.Hosts` and the host in the signed token must contain the port, for example `rdphost.example.com:3389`.
+  rdpgw does not start with `signed` when `Caps.TokenAuth` is false. (#208)
 
 ## [3.1.5] - 2026-12-14
 

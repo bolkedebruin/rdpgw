@@ -198,10 +198,10 @@ In an entry, rdpgw replaces `{{ preferred_username }}` with the user name. With 
 
 - `roundrobin`: rdpgw selects a random entry of [`Server.Hosts`](#serverhosts) for each RDP file.
 - `unsigned`: the user selects the host with the `host` parameter of `/connect`. The value must be an entry of [`Server.Hosts`](#serverhosts).
-- `signed`: the `host` parameter of `/connect` holds a JWT, signed with [`Security.QueryTokenSigningKey`](#securityquerytokensigningkey). The subject of the token must be an entry of [`Server.Hosts`](#serverhosts). Not supported for gateway connections in this version: the gateway refuses all channels in `signed` mode.
+- `signed`: the `host` parameter of `/connect` holds a JWT, signed with [`Security.QueryTokenSigningKey`](#securityquerytokensigningkey). The subject of the token must be an entry of [`Server.Hosts`](#serverhosts). Write the entry with the port, for example `rdphost.example.com:3389`. [`Caps.TokenAuth`](#capstokenauth) must be true, because the gateway reads the host from the token in the RDP file.
 - `any`: the user selects any host with the `host` parameter of `/connect`. [`Server.AllowedDestinationPorts`](#serveralloweddestinationports) and [`Server.AllowPrivateDestinations`](#serverallowprivatedestinations) limit the destinations.
 
-With [`Caps.TokenAuth`](#capstokenauth) set to false, the client selects the host itself. The gateway then accepts each entry of [`Server.Hosts`](#serverhosts) for `roundrobin` and `unsigned`. For `any`, the gateway accepts each destination that [`Server.AllowedDestinationPorts`](#serveralloweddestinationports) and [`Server.AllowPrivateDestinations`](#serverallowprivatedestinations) allow. For `signed` and unknown values, the gateway refuses all channels.
+With [`Caps.TokenAuth`](#capstokenauth) set to false, the client selects the host itself. The gateway then accepts each entry of [`Server.Hosts`](#serverhosts) for `roundrobin` and `unsigned`. For `any`, the gateway accepts each destination that [`Server.AllowedDestinationPorts`](#serveralloweddestinationports) and [`Server.AllowPrivateDestinations`](#serverallowprivatedestinations) allow. For unknown values, the gateway refuses all channels. rdpgw does not start with `signed`.
 
 **Security:** with `any`, each authenticated user can reach each public host on an allowed port. Use `any` only when users must reach hosts that you do not know in advance.
 
@@ -510,7 +510,7 @@ The `Caps` section holds the capabilities and policies that the gateway sends to
 
 `Caps.TokenAuth` makes the gateway require a PAA token from each client. rdpgw puts the token in each RDP file that it serves from `/connect`. The token holds the user name, the RDP host and the client IP address. It expires after 5 minutes. The gateway connects the client only to the RDP host in the token.
 
-`openid` requires true. rdpgw refuses to start otherwise. Keep true with `header`, because the token is the only authentication on the gateway endpoint for `openid` and `header`.
+`openid` and [`Server.HostSelection`](#serverhostselection) `signed` require true. rdpgw refuses to start otherwise. Keep true with `header`, because the token is the only authentication on the gateway endpoint for `openid` and `header`.
 
 `local`, `ntlm` and `kerberos` have no `/connect`. Thus their clients have no token. When [`Server.Authentication`](#serverauthentication) contains only these modes, set false. With true, the gateway refuses these clients in the handshake, with a message that ends in "the client does not support them". These modes authenticate the client on the gateway endpoint. With false, `/connect` does not work.
 

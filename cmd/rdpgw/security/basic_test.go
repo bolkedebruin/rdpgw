@@ -50,48 +50,54 @@ func TestCheckHost(t *testing.T) {
 }
 
 func TestCheckHostSigned(t *testing.T) {
-	prevSel, prevHosts := HostSelection, Hosts
-	t.Cleanup(func() { HostSelection, Hosts = prevSel, prevHosts })
+	prevSel, prevKey, prevVerify := HostSelection, SigningKey, VerifyClientIP
+	t.Cleanup(func() { HostSelection, SigningKey, VerifyClientIP = prevSel, prevKey, prevVerify })
 
 	HostSelection = "signed"
-	Hosts = []string{"10.0.0.5:3389", "10.0.0.6:3389", "my-{{ preferred_username }}-host:3389"}
-
-	newUserCtx := func(target, user string) context.Context {
-		tun := &protocol.Tunnel{TargetServer: target, User: identity.NewUser()}
-		tun.User.SetUserName(user)
-		return context.WithValue(context.Background(), protocol.CtxTunnel, tun)
-	}
-	newCtx := func(target string) context.Context { return newUserCtx(target, "") }
+	SigningKey = []byte("01234567890123456789012345678901")
+	VerifyClientIP = true
 
 	cases := []struct {
-		name   string
-		ctx    context.Context
-		host   string
-		wantOK bool
+		name      string
+		tokenHost string
+		host      string
+		wantOK    bool
 	}{
-		{"token host on allow-list", newCtx("10.0.0.5:3389"), "10.0.0.5:3389", true},
-		{"channel host differs from token host", newCtx("10.0.0.5:3389"), "10.0.0.6:3389", false},
-		{"token host not on allow-list", newCtx("10.0.0.9:3389"), "10.0.0.9:3389", false},
-		{"no target bound in token", newCtx(""), "10.0.0.5:3389", false},
-		{"no tunnel in context", context.Background(), "10.0.0.5:3389", false},
-		{"templated host, full username", newUserCtx("my-alice-host:3389", "alice"), "my-alice-host:3389", true},
-		{"templated host, username with domain", newUserCtx("my-alice@corp.com-host:3389", "alice@corp.com"), "my-alice@corp.com-host:3389", true},
-		{"templated host, domain split from subject", newUserCtx("my-alice@corp.com-host:3389", "alice"), "my-alice@corp.com-host:3389", true},
-		{"templated host, other user", newUserCtx("my-alice-host:3389", "bob"), "my-alice-host:3389", false},
-		{"templated host, username prefix only", newUserCtx("my-alice2-host:3389", "alice"), "my-alice2-host:3389", false},
-		{"templated host, no username in token", newUserCtx("my-alice-host:3389", ""), "my-alice-host:3389", false},
-		{"templated host, wrong suffix", newUserCtx("my-alice-other:3389", "alice"), "my-alice-other:3389", false},
+		{"token host", "10.0.0.5:3389", "10.0.0.5:3389", true},
+		{"other host", "10.0.0.5:3389", "10.0.0.6:3389", false},
+		{"other port", "10.0.0.5:3389", "10.0.0.5:22", false},
+		{"token host without port", "10.0.0.5", "10.0.0.5:3389", false},
+		// SplitUserDomain shortens the token subject, but not the host
+		{"host with the full user name", "my-alice@corp.com-host:3389", "my-alice@corp.com-host:3389", true},
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ok, err := CheckHost(tc.ctx, tc.host)
-			if ok != tc.wantOK {
-				t.Fatalf("CheckHost(%s) = %v (err: %v), want %v", tc.host, ok, err, tc.wantOK)
+			id := identity.NewUser()
+			id.SetAttribute(identity.AttrClientIp, "10.0.0.1")
+			ctx := context.WithValue(context.Background(), identity.CTXKey, identity.Identity(id))
+			token, err := GeneratePAAToken(ctx, "alice", tc.tokenHost)
+			if err != nil {
+				t.Fatalf("cannot generate token: %s", err)
 			}
-			if !tc.wantOK && err == nil {
-				t.Fatalf("CheckHost(%s) denied without an error", tc.host)
+
+			ctx = context.WithValue(ctx, protocol.CtxTunnel, &protocol.Tunnel{User: identity.NewUser()})
+			if ok, err := CheckPAACookie(ctx, token); !ok {
+				t.Fatalf("token refused: %s", err)
+			}
+			if ok, _ := CheckHost(ctx, tc.host); ok != tc.wantOK {
+				t.Errorf("CheckHost(%s) = %v, want %v", tc.host, ok, tc.wantOK)
+			}
+			if ok, _ := CheckSession(CheckHost)(ctx, tc.host); ok != tc.wantOK {
+				t.Errorf("CheckSession(CheckHost)(%s) = %v, want %v", tc.host, ok, tc.wantOK)
 			}
 		})
+	}
+
+	// without a token there is no host to compare with
+	noToken := context.WithValue(context.Background(), protocol.CtxTunnel, &protocol.Tunnel{User: identity.NewUser()})
+	for name, ctx := range map[string]context.Context{"no tunnel": context.Background(), "no token host": noToken} {
+		if ok, err := CheckHost(ctx, "10.0.0.5:3389"); ok || err == nil {
+			t.Errorf("%s: CheckHost = %v, %v, want a refusal with an error", name, ok, err)
+		}
 	}
 }

@@ -109,7 +109,7 @@ rdpgw checks the host when it makes the RDP file at `/connect`, and again when t
 |---|---|---|
 | `roundrobin` (default) | rdpgw selects a random host from `Server.Hosts`. | The host must be in `Server.Hosts`. |
 | `unsigned` | The `host` query parameter must be in `Server.Hosts`. | The host must be in `Server.Hosts`. |
-| `signed` | The `host` query parameter must be a JWT signed with `Security.QueryTokenSigningKey`, and its host must be in `Server.Hosts`. | rdpgw refuses the channel. The channel check does not support `signed` at this time. |
+| `signed` | The `host` query parameter must be a JWT signed with `Security.QueryTokenSigningKey`, and its host must be in `Server.Hosts`. | The host must be the host in the PAA token, with the same port. rdpgw does not start with `signed` when `Caps.TokenAuth` is false. |
 | `any` | The host must pass the destination policy. | The host must pass the destination policy. rdpgw also applies the policy to each address that it connects to. |
 
 In `Server.Hosts`, the text `{{ preferred_username }}` changes to the user name. Use this for one host for each user.

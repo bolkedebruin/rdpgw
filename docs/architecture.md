@@ -134,7 +134,7 @@ rdpgw answers a request without that header with HTTP 401 and a `WWW-Authenticat
 For `kerberos`, `local` and `ntlm`, the client does not download an RDP file from rdpgw, so there is no PAA token.
 Set `Caps.TokenAuth` to false for these modes.
 Without the token, the channel check uses only `Server.HostSelection`. With `roundrobin` and `unsigned`, the host must be in `Server.Hosts`.
-With `any`, the host must pass the destination policy. With `signed`, rdpgw refuses all channels.
+With `any`, the host must pass the destination policy. rdpgw does not start with `signed` when `Caps.TokenAuth` is false, because the PAA token contains the host.
 
 You can enable more than one mode in [`Server.Authentication`](configuration.md#serverauthentication).
 rdpgw does not start with `openid` and `header` together.
