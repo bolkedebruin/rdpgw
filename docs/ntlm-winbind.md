@@ -19,7 +19,8 @@ The limits for a [reverse proxy](reverse-proxy.md#ntlm-behind-a-proxy) are also 
 
 - The computer that runs rdpgw-auth must be a member of the domain and must run `winbindd`.
     NTLM does not send the password to the gateway, so rdpgw-auth cannot verify a sign-in with an LDAP bind.
-- The container image of rdpgw does not contain Samba. Run rdpgw-auth on a domain member, or build an image that contains Samba.
+- The default container image of rdpgw does not contain Samba.
+    To use containers, see [Run rdpgw-auth and winbindd in containers](#run-rdpgw-auth-and-winbindd-in-containers).
 - rdpgw-auth does not check the channel binding of a sign-in, so it does not protect against NTLM relay.
     See [Security notes](#security-notes).
 - rdpgw-auth refuses NTLMv1, anonymous sign-ins and machine accounts (names that end in `$`).
@@ -65,7 +66,6 @@ The commands are for Debian and Ubuntu. Replace `EXAMPLE` and `example.com` with
     ```
 
     Samba puts this name in the CHALLENGE message. Current Windows clients reject a CHALLENGE message with empty server names.
-    If rdpgw-auth runs in a container, set the host name of the container, for example `podman run --hostname gw.example.com`.
 3. Write `/etc/samba/smb.conf` for a domain member. This is a minimum example:
 
     ```ini
@@ -159,6 +159,148 @@ Thus rdpgw-auth checks `Ntlm.Winbind.RequireMembershipOf` when it starts:
 - rdpgw-auth logs a warning and starts when the value is a user. Then only that user can sign in.
 
 rdpgw-auth does the check one time. If you delete the group or change its name, sign-ins fail until you correct the value.
+
+## Run rdpgw-auth and winbindd in containers
+
+The container image of rdpgw does not contain Samba. Make an image that adds Samba to it, and start two containers from your image:
+
+- One container runs `winbindd` as root. It keeps the connection to the domain.
+- One container runs rdpgw-auth as UID 1001. rdpgw-auth starts `ntlm_auth`, and `ntlm_auth` connects to `winbindd` through two shared volumes.
+
+rdpgw runs in a third container, from the image of rdpgw. The computer that runs the containers does not need Samba.
+
+1. Write a `Dockerfile`:
+
+    ```dockerfile
+    FROM bolkedebruin/rdpgw:latest
+    USER 0
+    RUN apk add --no-cache samba-winbind-clients samba-winbind samba-common-tools && \
+        addgroup -g 1002 winbindd_priv && \
+        addgroup rdpgw winbindd_priv
+    USER 1001
+    ```
+
+    - Use a tag of rdpgw that contains the winbind backend: `latest`, or a release after `v3.1.5`.
+    - `samba-winbind-clients` contains `ntlm_auth` and `wbinfo`. rdpgw-auth needs only this package.
+    - `samba-winbind` contains `winbindd`, and `samba-common-tools` contains `net` for the domain join.
+    - The directory of the privileged pipe belongs to the group `winbindd_priv`.
+        Set the GID of this group with `-g`. The example uses 1002. Without `-g`, the number changes with the versions of Alpine Linux and Samba.
+
+2. Build the image. Use `docker` or `podman`:
+
+    ```sh
+    docker build -t rdpgw-winbind .
+    ```
+
+3. Write `smb.conf` as in step 3 of [Join the computer to the domain](#join-the-computer-to-the-domain).
+4. Write `rdpgw-auth.yaml` as in [Configure rdpgw-auth](#configure-rdpgw-auth), and `rdpgw.yaml` as in [Configure rdpgw](ntlm-authentication.md#configure-rdpgw).
+    In `rdpgw.yaml`, set `Server.Port: 9443`. rdpgw runs as UID 1001, and Podman does not let this user open a port below 1024 in the container.
+    The compose file connects port 443 of the computer to port 9443.
+5. Write `compose.yaml`. Replace `gw.example.com` with the host name of the gateway in the domain.
+    Replace `192.0.2.10` with the address of a DNS server of the domain:
+
+    ```yaml
+    services:
+      winbindd:
+        image: rdpgw-winbind
+        user: "0"
+        entrypoint:
+          - /bin/sh
+          - -c
+          - |
+            mkdir -p /run/samba/winbindd /var/lib/samba/winbindd_privileged
+            chown root:winbindd_priv /var/lib/samba/winbindd_privileged
+            chmod 0750 /var/lib/samba/winbindd_privileged
+            exec winbindd --foreground --no-process-group --debug-stdout
+        hostname: gw.example.com
+        dns: 192.0.2.10
+        restart: unless-stopped
+        volumes:
+          - ./smb.conf:/etc/samba/smb.conf:ro
+          - samba-state:/var/lib/samba
+          - winbindd-pipe:/run/samba/winbindd
+          - winbindd-privileged:/var/lib/samba/winbindd_privileged
+        healthcheck:
+          test: ["CMD", "wbinfo", "-p"]
+          interval: 10s
+      rdpgw-auth:
+        image: rdpgw-winbind
+        entrypoint: ["/opt/rdpgw/rdpgw-auth", "-c", "/etc/rdpgw/rdpgw-auth.yaml"]
+        hostname: gw.example.com
+        restart: unless-stopped
+        volumes:
+          - ./smb.conf:/etc/samba/smb.conf:ro
+          - ./rdpgw-auth.yaml:/etc/rdpgw/rdpgw-auth.yaml:ro
+          - winbindd-pipe:/run/samba/winbindd
+          - winbindd-privileged:/var/lib/samba/winbindd_privileged
+          - auth-socket:/tmp
+        depends_on:
+          winbindd:
+            condition: service_healthy
+      rdpgw:
+        image: bolkedebruin/rdpgw:latest
+        ports:
+          - "443:9443"
+        volumes:
+          - ./rdpgw.yaml:/opt/rdpgw/rdpgw.yaml:ro
+          - ./gateway.crt:/etc/rdpgw/gateway.crt:ro
+          - ./gateway.key:/etc/rdpgw/gateway.key:ro
+          - auth-socket:/tmp
+        depends_on:
+          - rdpgw-auth
+    volumes:
+      samba-state:
+      winbindd-pipe:
+      winbindd-privileged:
+      auth-socket:
+    ```
+
+6. Join the domain. The command asks for the password of the account:
+
+    ```sh
+    docker compose run --rm --entrypoint net winbindd ads join --no-dns-updates -U Administrator
+    ```
+
+    Do this step one time. The volume `samba-state` keeps the machine account.
+7. Start the containers:
+
+    ```sh
+    docker compose up -d
+    ```
+
+8. Make sure that the rdpgw-auth container can use the trust with the domain:
+
+    ```sh
+    docker compose exec rdpgw-auth wbinfo -t
+    ```
+
+The `winbindd` container starts as root, because `winbindd` needs root. Its entry point does these steps:
+
+1. It makes the directories of the two pipes, `/run/samba/winbindd` and `/var/lib/samba/winbindd_privileged`.
+2. It gives the directory of the privileged pipe to `root` and the group `winbindd_priv`, with mode `0750`.
+    `winbindd` requires this owner and mode. The group gives `ntlm_auth` in the rdpgw-auth container access.
+3. It starts `winbindd` in the foreground. When `winbindd` stops, the container stops, and the container engine starts it again.
+
+Obey these rules:
+
+- Use the same version of Samba in the two containers. The easy way is to start the two containers from the same image.
+    `ntlm_auth` and `winbindd` speak an internal protocol that changes between releases of Samba.
+    `ntlm_auth` does not connect to a `winbindd` with a different version of this protocol.
+- The group `winbindd_priv` must have the same GID in the two containers. If the GIDs are different, all sign-ins fail,
+    and rdpgw-auth writes [`ntlm_auth reported a broken helper state`](#ntlm_auth-reported-a-broken-helper-state).
+- Give the two containers the same `smb.conf` and the same host name.
+    `ntlm_auth` in the rdpgw-auth container makes the CHALLENGE message from them. Without `smb.conf`, all sign-ins fail.
+- Mount the volumes `winbindd-pipe` and `winbindd-privileged` at the same paths in the two containers.
+- Mount the volume `winbindd-privileged` only in these two containers.
+    A program that can open the pipe in this volume can ask `winbindd` to verify NTLM responses.
+- Keep the volume `samba-state` secret, and do not delete it. It contains the password of the machine account.
+    If you delete it, do step 6 again.
+- UID 1001 must be able to read `smb.conf` and `rdpgw-auth.yaml`.
+
+While `winbindd` starts again, sign-ins fail, and rdpgw-auth writes `rejected by winbind: NT_STATUS_INVALID_PARAMETER`.
+You do not need to start rdpgw-auth again.
+
+On Alpine Linux, `ntlm_auth --username` prints a line that ends in `(0x0)` for a correct sign-in, without the text `NT_STATUS_OK`.
 
 ## Verify
 
