@@ -1,0 +1,41 @@
+name: Winbind end-to-end test
+
+# Runs "make test-e2e": the winbind backend on a member of a Samba Active
+# Directory domain. The domain controller and the member are containers.
+# See "Test the winbind backend" in CONTRIBUTING.md.
+#
+# The weekly run finds changes that do not come from this repository:
+# new Samba packages and new base images.
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "cmd/auth/ntlm/**"
+      - "go.mod"
+      - "go.sum"
+      - "Makefile"
+      - ".github/workflows/winbind-e2e.yml"
+  schedule:
+    # Thursdays 04:43 UTC.
+    - cron: "43 4 * * 4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winbind-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Winbind end-to-end test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the test
+        run: make test-e2e

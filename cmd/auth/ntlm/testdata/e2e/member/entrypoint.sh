@@ -27,7 +27,19 @@ cat > /etc/samba/smb.conf <<CONF
 CONF
 printf '[libdefaults]\n default_realm = %s\n dns_lookup_kdc = true\n' "$RDPGW_TEST_REALM" > /etc/krb5.conf
 
-net ads join --no-dns-updates -U "Administrator%$RDPGW_TEST_PASSWORD"
+# The domain controller can still be in its start. Not all compose tools
+# wait for the health check of the dc service, so try again for some time.
+i=0
+until net ads join --no-dns-updates -U "Administrator%$RDPGW_TEST_PASSWORD" >/tmp/join.log 2>&1; do
+	i=$((i + 1))
+	if [ "$i" -gt 30 ]; then
+		cat /tmp/join.log >&2
+		echo "cannot join the domain" >&2
+		exit 1
+	fi
+	sleep 2
+done
+cat /tmp/join.log
 
 mkdir -p /run/samba
 winbindd -D

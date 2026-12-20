@@ -85,12 +85,20 @@ make test-e2e
 
 - The command needs `docker` with the compose plugin. It builds two images from `cmd/auth/ntlm/testdata/e2e`:
     a domain controller with test accounts, and a domain member that runs the tests.
+- To use Podman, run `make test-e2e DOCKER=podman` as root. Podman needs a compose provider, for example `podman-compose`.
+    The domain controller does not start in a rootless container, because Samba gives files to user IDs that a rootless container does not have.
 - It runs the tests two times, with `winbind use default domain` set to `yes` and to `no`, and then removes the containers.
 - The tests cover what needs a domain: the user names that winbind reports, `Ntlm.Winbind.AllowedDomains`,
     the group of `Ntlm.Winbind.RequireMembershipOf`, and accounts that cannot sign in.
 - The two images use Samba from Debian. The container image of rdpgw uses Alpine Linux.
 
-CI does not run `make test-integration` and `make test-e2e`. Run them when you change the winbind backend or the version of go-ntlm.
+CI does not run `make test-integration`. Run it when you change the winbind backend or the version of go-ntlm.
+
+CI runs `make test-e2e` with the workflow `.github/workflows/winbind-e2e.yml`:
+
+- on a pull request that changes `cmd/auth/ntlm`, `go.mod`, `go.sum`, `Makefile` or the workflow;
+- one time each week, to find changes in the Samba packages and the base images;
+- when a maintainer starts it by hand.
 
 ## Test with the development stacks
 
