@@ -75,37 +75,113 @@ async function loadServers() {
     }
 }
 
-// Render servers in the grid
+// The search box is shown when the list has more than this many servers.
+const searchMinServers = 5;
+
+// Servers of the last load, so that the search can filter them again.
+let allServers = [];
+
+// Returns the servers that match every word of the query, ignoring case.
+// A word matches the name, the description or the address of a server.
+function filterServers(servers, query) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+        return servers;
+    }
+    return servers.filter(server => {
+        const text = [server.name, server.description, server.address]
+            .filter(Boolean).join(' ').toLowerCase();
+        return words.every(word => text.includes(word));
+    });
+}
+
+// Create one server card. Text is set with textContent, so a name cannot add markup.
+function createServerCard(server) {
+    const card = document.createElement('div');
+    card.className = 'server-card';
+
+    const content = document.createElement('div');
+    content.className = 'server-content';
+
+    const icon = document.createElement('div');
+    icon.className = 'server-icon';
+    const img = document.createElement('img');
+    img.src = '/assets/connect.svg';
+    img.alt = '';
+    icon.appendChild(img);
+
+    const info = document.createElement('div');
+    info.className = 'server-info';
+    const name = document.createElement('div');
+    name.className = 'server-name';
+    name.textContent = server.name;
+    const description = document.createElement('div');
+    description.className = 'server-description';
+    description.textContent = server.description || '';
+    info.append(name, description);
+
+    content.append(icon, info);
+
+    const connectButton = document.createElement('button');
+    connectButton.className = 'server-connect-button';
+    connectButton.textContent = `Connect to ${server.name}`;
+    connectButton.onclick = (e) => {
+        e.stopPropagation();
+        connectToServer(server, connectButton);
+    };
+
+    card.append(content, connectButton);
+    return card;
+}
+
+// Render servers in the grid, filtered by the text in the search box
 function renderServers(servers) {
+    allServers = servers;
+    applyFilter();
+}
+
+// Draw the cards that match the search box
+function applyFilter() {
     const grid = document.getElementById('serversGrid');
+    const searchBox = document.getElementById('searchBox');
+    const search = document.getElementById('serverSearch');
+    const count = document.getElementById('searchCount');
+    const noResults = document.getElementById('noResults');
+
+    const showSearch = allServers.length > searchMinServers;
+    searchBox.hidden = !showSearch;
+    const query = showSearch ? search.value : '';
+    const shown = filterServers(allServers, query);
+
     grid.innerHTML = '';
+    shown.forEach(server => grid.appendChild(createServerCard(server)));
 
-    servers.forEach(server => {
-        const card = document.createElement('div');
-        card.className = 'server-card';
+    noResults.hidden = shown.length > 0 || allServers.length === 0;
+    count.textContent = query.trim() ? `${shown.length} of ${allServers.length}` : '';
+}
 
-        const connectButton = document.createElement('button');
-        connectButton.className = 'server-connect-button';
-        connectButton.textContent = `Connect to ${server.name}`;
-        connectButton.onclick = (e) => {
-            e.stopPropagation();
-            connectToServer(server, connectButton);
-        };
-
-        card.innerHTML = `
-            <div class="server-content">
-                <div class="server-icon">
-                    <img src="/assets/connect.svg" alt="Connect" />
-                </div>
-                <div class="server-info">
-                    <div class="server-name">${server.name}</div>
-                    <div class="server-description">${server.description}</div>
-                </div>
-            </div>
-        `;
-
-        card.appendChild(connectButton);
-        grid.appendChild(card);
+// Search box: filter while typing, Enter connects when one server is left,
+// Escape clears. "/" jumps to the search box.
+function initSearch() {
+    const search = document.getElementById('serverSearch');
+    search.addEventListener('input', applyFilter);
+    search.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            search.value = '';
+            applyFilter();
+        } else if (e.key === 'Enter') {
+            const buttons = document.querySelectorAll('#serversGrid .server-connect-button');
+            if (buttons.length === 1) {
+                buttons[0].click();
+            }
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        const tag = (e.target.tagName || '').toLowerCase();
+        if (e.key === '/' && tag !== 'input' && tag !== 'textarea' && !document.getElementById('searchBox').hidden) {
+            e.preventDefault();
+            search.focus();
+        }
     });
 }
 
@@ -246,6 +322,7 @@ async function connectToServer(server, button) {
 document.addEventListener('DOMContentLoaded', async () => {
     // Set initial logo based on theme
     updateLogo();
+    initSearch();
 
     // Load data
     await loadUserInfo();

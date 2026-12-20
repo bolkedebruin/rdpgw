@@ -9,6 +9,15 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 ## [Unreleased]
 
+### Added
+
+- The web page has a search box when the list has more than 5 servers. It filters by name, description and address,
+  Enter connects when one server is left, Escape clears the search, and `/` jumps to it.
+
+### Fixed
+
+- The web page shows the name and the description of a host as text. Before, it put them into the page as HTML.
+
 ## [3.2.0] - 2026-12-20
 
 ### Changed

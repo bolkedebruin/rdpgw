@@ -170,6 +170,13 @@ The file `config-example.json` in the templates directory is only an example. rd
 
 If rdpgw cannot read `index.html`, it logs `Warning: Failed to load HTML template` and uses a minimal page that is part of the program.
 
+### Search
+
+With more than 5 hosts, the page shows a search box above the list.
+It matches every word you type against the name, the description and the address of a host, and ignores case.
+Press Enter to connect when one host is left, Escape to clear the search, and `/` to jump to the search box.
+With 5 hosts or fewer, the box is hidden.
+
 ### Endpoints that the web page uses
 
 | Path | Sign-in | Purpose |
