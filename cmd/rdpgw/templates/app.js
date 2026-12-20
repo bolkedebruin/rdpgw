@@ -1,22 +1,23 @@
 // RDP Gateway Web Interface
 let userInfo = null;
 
-// Theme handling - SVG logo works for both light and dark modes
-function updateLogo() {
-    const logoImage = document.getElementById('logoImage');
-    if (logoImage) {
-        logoImage.src = '/assets/icon.svg';
-    }
-}
+const defaultPort = '3389';
 
-// Configuration
-const config = {
-    progressAnimationDuration: 2000, // ms for progress bar animation
-};
-
-// Get user initials for avatar
+// Get user initials for the name of the downloaded file
 function getUserInitials(name) {
     return name.split(' ').map(word => word.charAt(0)).slice(0, 2).join('').toUpperCase() || 'U';
+}
+
+// Split "host:port" into its parts. A value without a port has an empty port.
+function splitHostPort(value) {
+    const match = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(value || '');
+    return match ? { host: match[1], port: match[2] } : { host: value || '', port: '' };
+}
+
+// The name of a host as a person reads it: no port when the port is 3389
+function displayName(value) {
+    const { host, port } = splitHostPort(value);
+    return port && port !== defaultPort ? `${host}:${port}` : host;
 }
 
 // Check if response indicates authentication failure and redirect to login if needed
@@ -45,7 +46,6 @@ async function loadUserInfo() {
         if (response.ok) {
             userInfo = await response.json();
             document.getElementById('username').textContent = userInfo.username;
-            document.getElementById('userAvatar').textContent = getUserInitials(userInfo.username);
         } else if (await handleAuthenticationError(response)) {
             // Authentication error handled, no need to show error message
             return;
@@ -75,97 +75,80 @@ async function loadServers() {
     }
 }
 
-// Render servers in the grid
+// Render one row for each server. The row is the button.
+// The text comes from the host list, so it is set with textContent and never as HTML.
 function renderServers(servers) {
-    const grid = document.getElementById('serversGrid');
-    grid.innerHTML = '';
+    const list = document.getElementById('hostList');
+    list.replaceChildren();
+
+    if (!servers.length) {
+        const empty = document.createElement('li');
+        empty.className = 'empty';
+        empty.textContent = 'No servers are available.';
+        list.appendChild(empty);
+        return;
+    }
 
     servers.forEach(server => {
-        const card = document.createElement('div');
-        card.className = 'server-card';
+        const name = displayName(server.name);
+        const address = displayName(server.address);
 
-        const connectButton = document.createElement('button');
-        connectButton.className = 'server-connect-button';
-        connectButton.textContent = `Connect to ${server.name}`;
-        connectButton.onclick = (e) => {
-            e.stopPropagation();
-            connectToServer(server, connectButton);
-        };
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'host-button';
 
-        const content = document.createElement('div');
-        content.className = 'server-content';
+        const text = document.createElement('span');
+        text.className = 'host-text';
 
-        const icon = document.createElement('div');
-        icon.className = 'server-icon';
-        const img = document.createElement('img');
-        img.src = '/assets/connect.svg';
-        img.alt = 'Connect';
-        icon.appendChild(img);
+        const nameEl = document.createElement('span');
+        nameEl.className = 'host-name';
+        nameEl.textContent = name;
+        text.appendChild(nameEl);
 
-        // Text is set with textContent, so a host name cannot add markup.
-        const info = document.createElement('div');
-        info.className = 'server-info';
-        const name = document.createElement('div');
-        name.className = 'server-name';
-        name.textContent = server.name;
-        const description = document.createElement('div');
-        description.className = 'server-description';
-        description.textContent = server.description || '';
-        info.append(name, description);
+        // Show the address only when it is not the name
+        if (address && address !== name) {
+            const addressEl = document.createElement('span');
+            addressEl.className = 'host-address';
+            addressEl.textContent = address;
+            text.appendChild(addressEl);
+        }
 
-        content.append(icon, info);
-        card.appendChild(content);
+        const action = document.createElement('span');
+        action.className = 'host-action';
+        action.textContent = 'Connect';
 
-        card.appendChild(connectButton);
-        grid.appendChild(card);
+        button.append(text, action);
+        button.onclick = () => connectToServer(server, button, action);
+        item.appendChild(button);
+        list.appendChild(item);
     });
 }
-
 
 // Show error message
 function showError(message) {
     const errorDiv = document.getElementById('error');
     errorDiv.textContent = message;
-    errorDiv.style.display = 'block';
+    errorDiv.hidden = false;
     hideSuccess();
 }
 
 // Hide error message
 function hideError() {
-    document.getElementById('error').style.display = 'none';
+    document.getElementById('error').hidden = true;
 }
 
-// Show success message
+// Show a status message
 function showSuccess(message) {
     const successDiv = document.getElementById('success');
     successDiv.textContent = message;
-    successDiv.style.display = 'block';
+    successDiv.hidden = false;
     hideError();
 }
 
-// Hide success message
+// Hide the status message
 function hideSuccess() {
-    document.getElementById('success').style.display = 'none';
-}
-
-// Animate progress bar
-function animateProgress(duration = config.progressAnimationDuration) {
-    const progressFill = document.getElementById('progressFill');
-    progressFill.style.width = '0%';
-
-    let startTime = null;
-    function animate(currentTime) {
-        if (!startTime) startTime = currentTime;
-        const elapsed = currentTime - startTime;
-        const progress = Math.min(elapsed / duration, 1);
-
-        progressFill.style.width = (progress * 100) + '%';
-
-        if (progress < 1) {
-            requestAnimationFrame(animate);
-        }
-    }
-    requestAnimationFrame(animate);
+    document.getElementById('success').hidden = true;
 }
 
 // Generate filename with user initials and random prefix
@@ -204,22 +187,17 @@ async function downloadRDPFile(url) {
 }
 
 // Connect to server
-async function connectToServer(server, button) {
+async function connectToServer(server, button, action) {
     if (!server) return;
 
     hideError();
     hideSuccess();
 
-    const originalButtonText = button.textContent;
-    const loading = document.getElementById('loading');
-
-    // Update UI for loading state
+    // The page cannot measure the progress of the download, so it shows a text and no bar.
     button.disabled = true;
-    button.textContent = 'Downloading...';
-    loading.style.display = 'block';
-
-    // Start progress animation
-    animateProgress();
+    button.setAttribute('aria-busy', 'true');
+    action.textContent = 'Preparing…';
+    showSuccess(document.getElementById('success').dataset.preparing || 'Preparing your connection...');
 
     try {
         // Build the RDP download URL
@@ -228,42 +206,22 @@ async function connectToServer(server, button) {
             url += '?host=' + encodeURIComponent(server.address);
         }
 
-        // Wait a moment for better UX
-        await new Promise(resolve => setTimeout(resolve, 500));
-
-        // Download the RDP file
         await downloadRDPFile(url);
         showSuccess('RDP file downloaded. Please open it with your RDP client.');
-
-        // Reset UI after a delay
-        setTimeout(() => {
-            button.disabled = false;
-            button.textContent = originalButtonText;
-            loading.style.display = 'none';
-        }, 2000);
-
     } catch (error) {
         console.error('Connection error:', error);
         showError('Failed to download RDP file. Please try again.');
-
-        // Reset UI immediately on error
+    } finally {
         button.disabled = false;
-        button.textContent = originalButtonText;
-        loading.style.display = 'none';
+        button.removeAttribute('aria-busy');
+        action.textContent = 'Connect';
     }
 }
 
-
 // Initialize the application
 document.addEventListener('DOMContentLoaded', async () => {
-    // Set initial logo based on theme
-    updateLogo();
-
-    // Load data
     await loadUserInfo();
     await loadServers();
-
-    // No additional event handlers needed - buttons are handled in renderServers
 });
 
 // Handle visibility change (for auto-refresh when tab becomes visible)

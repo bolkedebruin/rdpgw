@@ -72,16 +72,8 @@ type WebConfig struct {
 		Preparing    string `json:"preparing"`
 	} `json:"messages"`
 	UI struct {
-		ProgressAnimationDurationMs int  `json:"progress_animation_duration_ms"`
-		AutoSelectDefault           bool `json:"auto_select_default"`
-		ShowUserAvatar              bool `json:"show_user_avatar"`
+		AutoSelectDefault bool `json:"auto_select_default"`
 	} `json:"ui"`
-	Theme struct {
-		PrimaryColor   string `json:"primary_color"`
-		SecondaryColor string `json:"secondary_color"`
-		SuccessColor   string `json:"success_color"`
-		ErrorColor     string `json:"error_color"`
-	} `json:"theme"`
 }
 
 type RdpOpts struct {
@@ -172,13 +164,7 @@ func (h *Handler) loadWebConfig() {
 	h.webConfig.Branding.PageTitle = "Select a Server to Connect"
 	h.webConfig.Messages.SelectServer = "Select a server to connect"
 	h.webConfig.Messages.Preparing = "Preparing your connection..."
-	h.webConfig.UI.ProgressAnimationDurationMs = 2000
 	h.webConfig.UI.AutoSelectDefault = true
-	h.webConfig.UI.ShowUserAvatar = true
-	h.webConfig.Theme.PrimaryColor = "#667eea"
-	h.webConfig.Theme.SecondaryColor = "#764ba2"
-	h.webConfig.Theme.SuccessColor = "#38b2ac"
-	h.webConfig.Theme.ErrorColor = "#c53030"
 }
 
 // loadHTMLTemplate loads the HTML template
@@ -316,7 +302,8 @@ func (h *Handler) ServeAssetFile(filename string) http.HandlerFunc {
 	}
 }
 
-// fallbackHTMLTemplate is used when external template file is not available
+// fallbackHTMLTemplate is used when external template file is not available.
+// It repeats the colour tokens of templates/style.css. A test checks that the values match.
 const fallbackHTMLTemplate = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -324,52 +311,94 @@ const fallbackHTMLTemplate = `<!DOCTYPE html>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{.Title}}</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-               background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }
-        .container { max-width: 800px; margin: 2rem auto; padding: 2rem; background: white; border-radius: 12px; }
-        .server-card { border: 2px solid #e2e8f0; border-radius: 8px; padding: 1.5rem; margin: 1rem; cursor: pointer; }
-        .server-card:hover { border-color: #667eea; }
-        .server-card.selected { border-color: #667eea; background: rgba(102, 126, 234, 0.05); }
-        .connect-button { width: 100%; background: #667eea; color: white; border: none; border-radius: 8px;
-                         padding: 1rem 2rem; font-size: 1.1rem; cursor: pointer; }
-        .connect-button:disabled { background: #a0aec0; cursor: not-allowed; }
+        :root {
+            color-scheme: light dark;
+            --background: oklch(1 0 0);
+            --foreground: oklch(0.2 0 0);
+            --muted-foreground: oklch(0.45 0 0);
+            --separator: oklch(0.9 0 0);
+            --hover: oklch(0.96 0 0);
+            --accent: oklch(0.5 0.19 258);
+            --destructive: oklch(0.5 0.2 27);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --background: oklch(0.18 0 0);
+                --foreground: oklch(0.96 0 0);
+                --muted-foreground: oklch(0.72 0 0);
+                --separator: oklch(0.3 0 0);
+                --hover: oklch(0.23 0 0);
+                --accent: oklch(0.72 0.14 255);
+                --destructive: oklch(0.75 0.17 25);
+            }
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.4;
+               background: var(--background); color: var(--foreground); }
+        main { max-width: 40rem; margin: 0 auto; padding: 2rem 1rem; }
+        h1 { font-size: 1.5rem; margin-bottom: 1.5rem; }
+        #error { border-left: 4px solid var(--destructive); padding: 0.5rem 1rem; margin-bottom: 1.5rem; }
+        ul { list-style: none; border-bottom: 1px solid var(--separator); }
+        li { border-top: 1px solid var(--separator); }
+        button { width: 100%; min-height: 2.75rem; padding: 0.5rem 1rem; display: flex; justify-content: space-between;
+                 align-items: center; gap: 1rem; background: transparent; color: inherit; border: 0; font: inherit;
+                 text-align: left; cursor: pointer; }
+        button:hover { background: var(--hover); }
+        button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+        .name { overflow-wrap: anywhere; }
+        .action { flex-shrink: 0; color: var(--accent); font-weight: 600; }
     </style>
 </head>
 <body>
-    <div class="container">
+    <main>
         <h1>{{.PageTitle}}</h1>
-        <div id="serversGrid"></div>
-        <button class="connect-button" id="connectButton" disabled>{{.SelectServerMessage}}</button>
-        <div id="loading" style="display:none;">{{.PreparingMessage}}</div>
-    </div>
+        <div id="error" role="alert" hidden></div>
+        <ul id="hostList"></ul>
+    </main>
     <script>
-        // Fallback minimal JavaScript
-        let selectedServer = null;
-        async function loadServers() {
-            const response = await fetch('/api/hosts');
-            const servers = await response.json();
-            const grid = document.getElementById('serversGrid');
-            servers.forEach(server => {
-                const card = document.createElement('div');
-                card.className = 'server-card';
-                card.innerHTML = server.icon + ' ' + server.name + '<br><small>' + server.description + '</small>';
-                card.onclick = () => {
-                    document.querySelectorAll('.server-card').forEach(c => c.classList.remove('selected'));
-                    card.classList.add('selected');
-                    selectedServer = server;
-                    document.getElementById('connectButton').disabled = false;
-                };
-                grid.appendChild(card);
-            });
+        // Minimal page. Text from the host list is set with textContent and never as HTML.
+        function showError(message) {
+            const error = document.getElementById('error');
+            error.textContent = message;
+            error.hidden = false;
         }
-        async function connectToServer() {
-            if (!selectedServer) return;
+        function displayName(value) {
+            const match = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(value || '');
+            if (!match) return value || '';
+            return match[2] === '3389' ? match[1] : match[1] + ':' + match[2];
+        }
+        async function loadServers() {
+            try {
+                const response = await fetch('/api/v1/hosts');
+                if (!response.ok) throw new Error(response.status);
+                const servers = await response.json();
+                const list = document.getElementById('hostList');
+                list.replaceChildren();
+                servers.forEach(server => {
+                    const item = document.createElement('li');
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    const name = document.createElement('span');
+                    name.className = 'name';
+                    name.textContent = displayName(server.name);
+                    const action = document.createElement('span');
+                    action.className = 'action';
+                    action.textContent = 'Connect';
+                    button.append(name, action);
+                    button.onclick = () => connectToServer(server);
+                    item.appendChild(button);
+                    list.appendChild(item);
+                });
+            } catch (err) {
+                showError('Failed to load available servers');
+            }
+        }
+        function connectToServer(server) {
             let url = '/connect';
-            if (selectedServer.address) url += '?host=' + encodeURIComponent(selectedServer.address);
+            if (server.address) url += '?host=' + encodeURIComponent(server.address);
             window.location.href = url;
         }
         document.addEventListener('DOMContentLoaded', loadServers);
-        document.getElementById('connectButton').onclick = connectToServer;
     </script>
 </body>
 </html>`
