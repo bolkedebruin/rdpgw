@@ -155,15 +155,15 @@ The entry point of the image starts rdpgw-auth only for `local` authentication. 
 rdpgw-auth first, and then rdpgw.
 
 1. Find the most recent release tag on the
-   [releases page](https://github.com/bolkedebruin/rdpgw/releases), for example `v3.1.5`.
-2. Start the container. Change `v3.1.5` to the release tag:
+   [releases page](https://github.com/bolkedebruin/rdpgw/releases), for example `v3.2.0`.
+2. Start the container. Change `v3.2.0` to the release tag:
 
    ```sh
    podman run -d --name rdpgw \
      -p 443:9443 \
      -v "$PWD":/etc/rdpgw:ro,Z \
      --entrypoint /bin/sh \
-     ghcr.io/bolkedebruin/rdpgw:v3.1.5 \
+     ghcr.io/bolkedebruin/rdpgw:v3.2.0 \
      -c '/opt/rdpgw/rdpgw-auth -c /etc/rdpgw/rdpgw-auth.yaml & exec /opt/rdpgw/rdpgw -c /etc/rdpgw/rdpgw.yaml'
    ```
 
