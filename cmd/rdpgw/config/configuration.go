@@ -155,8 +155,9 @@ type ServerConfig struct {
 	//     `/connect`. The value must be an entry of Server.Hosts.
 	//   - `signed`: the `host` parameter of `/connect` holds a JWT, signed with
 	//     Security.QueryTokenSigningKey. The subject of the token must be an
-	//     entry of Server.Hosts. Not supported for gateway connections in
-	//     this version: the gateway refuses all channels in `signed` mode.
+	//     entry of Server.Hosts. Write the entry with the port, for example
+	//     `rdphost.example.com:3389`. Caps.TokenAuth must be true, because
+	//     the gateway reads the host from the token in the RDP file.
 	//   - `any`: the user selects any host with the `host` parameter of
 	//     `/connect`. Server.AllowedDestinationPorts and
 	//     Server.AllowPrivateDestinations limit the destinations.
@@ -165,8 +166,8 @@ type ServerConfig struct {
 	// The gateway then accepts each entry of Server.Hosts for `roundrobin`
 	// and `unsigned`. For `any`, the gateway accepts each destination that
 	// Server.AllowedDestinationPorts and Server.AllowPrivateDestinations
-	// allow. For `signed` and unknown values, the gateway refuses all
-	// channels.
+	// allow. For unknown values, the gateway refuses all channels. rdpgw
+	// does not start with `signed`.
 	//
 	// Security: with `any`, each authenticated user can reach each public
 	// host on an allowed port. Use `any` only when users must reach hosts
@@ -386,7 +387,8 @@ type RDGCapsConfig struct {
 	// address. It expires after 5 minutes. The gateway connects the client
 	// only to the RDP host in the token.
 	//
-	// `openid` requires true. rdpgw refuses to start otherwise. Keep true
+	// `openid` and Server.HostSelection `signed` require true. rdpgw refuses
+	// to start otherwise. Keep true
 	// with `header`, because the token is the only authentication on the
 	// gateway endpoint for `openid` and `header`.
 	//

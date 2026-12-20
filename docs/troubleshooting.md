@@ -552,7 +552,8 @@ Cause: the host that the client asked for does not agree with [`Server.HostSelec
 
 - `roundrobin` and `unsigned`: `<host>` is not in `Server.Hosts`. The text must be the same, with the port. mstsc sends the port also for 3389.
 - `any`: `<host>` is a private address, a loopback address, or a port that is not permitted. See [`destination not allowed`](#destination-not-allowed-reason).
-- `signed`: rdpgw 3.1.5 refuses every tunnel in this mode at the gateway. Use a different mode.
+- `signed`: rdpgw 3.1.5 and earlier refuse every tunnel in this mode. Use a later version.
+    In later versions, `<host>` must be the same as the host in the signed token, with the port.
 - With `Caps.TokenAuth`, read the line before this line. If it is [`Client specified host <a> does not match token host <b>`](#client-specified-host-a-does-not-match-token-host-b) or [`Current client ip address <a> does not match token client ip <b>`](#current-client-ip-address-a-does-not-match-token-client-ip-b), follow that entry.
 
 Fix:
