@@ -76,6 +76,27 @@ test-integration:
 			-v '$(CURDIR)':/src:ro -w /src $(NTLM_INTEGRATION_IMAGE) \
 			go test -tags integration -run Integration -count=1 -v ./cmd/auth/ntlm/; \
 	done
+
+# Runs the winbind backend on a member of a Samba Active Directory domain:
+# starts a domain controller and a member in containers and runs the tests
+# two times, with "winbind use default domain" set to yes and to no. CI runs
+# it with .github/workflows/winbind-e2e.yml. Needs docker with the compose
+# plugin; set DOCKER for another tool with the same command line, for
+# example: make test-e2e DOCKER=podman (as root, see CONTRIBUTING.md)
+NTLM_E2E_COMPOSE = $(DOCKER) compose -f '$(CURDIR)/cmd/auth/ntlm/testdata/e2e/compose.yaml'
+
+.PHONY: test-e2e
+test-e2e:
+	@set -e; \
+	trap 'status=$$?; \
+		if [ $$status -ne 0 ]; then $(NTLM_E2E_COMPOSE) logs dc || true; fi; \
+		$(NTLM_E2E_COMPOSE) down --volumes' EXIT; \
+	$(NTLM_E2E_COMPOSE) build; \
+	for default in yes no; do \
+		echo "== winbind use default domain = $$default"; \
+		$(NTLM_E2E_COMPOSE) run --rm -e RDPGW_TEST_USE_DEFAULT_DOMAIN=$$default member \
+			go test -tags e2e -run E2E -count=1 -v ./cmd/auth/ntlm/; \
+	done
 # ------------------------------------------------------------------------------
 #  clean
 
