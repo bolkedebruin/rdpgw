@@ -9,6 +9,8 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-24
+
 ### Changed
 
 - The gateway reads WebSocket messages of at most 1 MiB. It closes the connection with status 1009 (message too big) for a larger message.
@@ -186,7 +188,8 @@ This is a security-hardening release. A 2.x configuration can need changes befor
 - Malformed packets, concurrent connection tracking and short `Authorization` headers no longer crash the gateway. (#186)
 - The gateway access token is smaller, does not contain the IdP access token, and has its own audience. (#187)
 
-[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/bolkedebruin/rdpgw/compare/v3.2.1...HEAD
+[3.2.1]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.2.1
 [3.2.0]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.2.0
 [3.1.5]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.5
 [3.1.4]: https://github.com/bolkedebruin/rdpgw/releases/tag/v3.1.4

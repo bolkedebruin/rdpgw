@@ -11,7 +11,7 @@ FreeRDP, connect to rdpgw over HTTPS. rdpgw then connects them to the RDP hosts 
 
 | Tag | Content |
 |---|---|
-| `v3.2.0` (and other `v*` tags) | A release. Use a release tag in production. |
+| `v3.2.1` (and other `v*` tags) | A release. Use a release tag in production. |
 | `latest` | The most recent commit on the `master` branch. This is not a release. |
 
 The same images are on Docker Hub (`bolkedebruin/rdpgw`) and on the GitHub Container Registry
@@ -63,7 +63,7 @@ Let's Encrypt. Let's Encrypt must then reach rdpgw on port 80 in the container. 
     docker run -d --name rdpgw \
       -p 443:9443 \
       -v /etc/rdpgw:/etc/rdpgw:ro,Z \
-      bolkedebruin/rdpgw:v3.2.0 \
+      bolkedebruin/rdpgw:v3.2.1 \
       -c /etc/rdpgw/rdpgw.yaml
     ```
 
@@ -97,7 +97,7 @@ docker run -d --name rdpgw \
   -e RDPGW_OPEN_ID__PROVIDER_URL=https://idp.example.com/realms/example \
   -e RDPGW_OPEN_ID__CLIENT_ID=rdpgw \
   -e RDPGW_OPEN_ID__CLIENT_SECRET=REPLACE-ME-client-secret-from-your-idp \
-  bolkedebruin/rdpgw:v3.2.0
+  bolkedebruin/rdpgw:v3.2.1
 ```
 
 Replace each `REPLACE-ME-openssl-rand-hex-16` with a different key from `openssl rand -hex 16`.

@@ -172,7 +172,7 @@ rdpgw runs in a third container, from the image of rdpgw. The computer that runs
 1. Write a `Dockerfile`:
 
     ```dockerfile
-    FROM bolkedebruin/rdpgw:v3.2.0
+    FROM bolkedebruin/rdpgw:v3.2.1
     USER 0
     RUN apk add --no-cache samba-winbind-clients samba-winbind samba-common-tools && \
         addgroup -g 1002 winbindd_priv && \
@@ -238,7 +238,7 @@ rdpgw runs in a third container, from the image of rdpgw. The computer that runs
           winbindd:
             condition: service_healthy
       rdpgw:
-        image: bolkedebruin/rdpgw:v3.2.0
+        image: bolkedebruin/rdpgw:v3.2.1
         ports:
           - "443:9443"
         volumes:

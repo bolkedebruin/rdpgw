@@ -3,7 +3,7 @@
 This page shows which RDP clients work with which rdpgw authentication mode and transport.
 Use it to select an authentication mode for your clients. To configure a mode, see [the documentation home](index.md#choose-an-authentication-mode).
 
-The page applies to rdpgw 3.2.0. Each cell gives its evidence:
+The page applies to rdpgw 3.2.1. Each cell gives its evidence:
 
 - **code**: the rdpgw code decides the result. We name the file.
 - **#N**: a user or the maintainer reported the result in GitHub issue N.

@@ -4,6 +4,15 @@ Read the sections for each release between your version and the new version.
 Each section starts with an "Applies to" line. If the line does not match your deployment, you can skip the section.
 [CHANGELOG.md](CHANGELOG.md) lists all changes.
 
+## Upgrading from 3.2.0 to 3.2.1
+
+### WebSocket messages are limited to 1 MiB
+
+The gateway closes a WebSocket connection with status 1009 (message too big) when a client sends a message larger than 1 MiB.
+One protocol packet is at most 64 KiB, so clients are not expected to reach the limit.
+
+The gateway also ends a tunnel when the client sends a message that it cannot parse. Before, it skipped the message.
+
 ## Upgrading from 3.1.5 to 3.2.0
 
 ### RDP files contain all settings of the template
