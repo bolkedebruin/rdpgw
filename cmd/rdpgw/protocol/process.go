@@ -54,14 +54,14 @@ func (p *Processor) Process(ctx context.Context) error {
 		//pt, sz, pkt, err := p.tunnel.Read()
 		messages, err := p.tunnel.Read()
 		if err != nil {
-			log.Printf("Cannot read message from stream %p", err)
+			log.Printf("Cannot read message from stream: %s", err)
 			return err
 		}
 
 		for _, message := range messages {
 			if message.err != nil {
-				log.Printf("Cannot read message from stream %p", err)
-				continue
+				log.Printf("Cannot read message from stream: %s", message.err)
+				return message.err
 			}
 			switch message.packetType {
 			case PKT_TYPE_HANDSHAKE_REQUEST:

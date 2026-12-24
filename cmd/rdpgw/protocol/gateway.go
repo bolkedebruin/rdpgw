@@ -58,6 +58,12 @@ type Gateway struct {
 	SendBuf    int
 }
 
+// maxWebsocketMessageSize is the largest WebSocket message that the gateway
+// reads from a client. A message holds one or more protocol packets of at
+// most headerLen+maxFragmentSize bytes each, so this leaves room for many
+// packets in one message.
+const maxWebsocketMessageSize = 1 << 20
+
 var upgrader = websocket.Upgrader{}
 var c = cache.New(5*time.Minute, 10*time.Minute)
 
@@ -102,6 +108,7 @@ func (g *Gateway) HandleGatewayProtocol(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			defer conn.Close()
+			conn.SetReadLimit(maxWebsocketMessageSize)
 
 			if err := g.setSendReceiveBuffers(conn.UnderlyingConn()); err != nil {
 				log.Printf("cannot set send/receive buffers: %v", err)

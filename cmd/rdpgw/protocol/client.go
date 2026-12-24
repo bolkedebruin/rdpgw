@@ -38,8 +38,8 @@ func (c *ClientConfig) ConnectAndForward() error {
 
 		for _, message := range messages {
 			if message.err != nil {
-				log.Printf("Cannot read message from stream %p", err)
-				continue
+				log.Printf("Cannot read message from stream: %s", message.err)
+				return message.err
 			}
 			switch message.packetType {
 			case PKT_TYPE_HANDSHAKE_RESPONSE:

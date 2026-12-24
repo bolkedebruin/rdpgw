@@ -9,8 +9,13 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 ## [Unreleased]
 
+### Changed
+
+- The gateway reads WebSocket messages of at most 1 MiB. It closes the connection with status 1009 (message too big) for a larger message.
+
 ### Fixed
 
+- The gateway ends a tunnel when the client sends a message that it cannot parse. Before, it skipped the message and went on reading.
 - The web page shows the name and the description of a host as text. Before, it put them into the page as HTML, so a host name with markup was run by the browser.
 
 ## [3.2.0] - 2026-12-20

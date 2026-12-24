@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"bufio"
+	"encoding/binary"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -280,5 +282,63 @@ func TestTunnelOwnerMatchesClientIPPrefix(t *testing.T) {
 				t.Errorf("tunnelOwnerMatches = %v, want %v", got, tc.wantMatch)
 			}
 		})
+	}
+}
+
+// TestWebsocketMessageSizeLimit announces a WebSocket message one byte larger
+// than maxWebsocketMessageSize. The gateway must close the connection with
+// status 1009 (message too big) after the frame header, without waiting for
+// the payload.
+func TestWebsocketMessageSizeLimit(t *testing.T) {
+	srv := newGatewayTestServer(t, &Gateway{})
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatalf("set deadline: %v", err)
+	}
+
+	req := "RDG_OUT_DATA /remoteDesktopGateway/ HTTP/1.1\r\n" +
+		"Host: " + addr + "\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Sec-WebSocket-Version: 13\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+		"Rdg-Connection-Id: {size-limit-test}\r\n" +
+		"\r\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read upgrade response: %v", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade status %d, want 101", resp.StatusCode)
+	}
+
+	// Binary frame, FIN, masked, 64-bit length, mask key 0. No payload.
+	frame := []byte{0x82, 0xFF}
+	frame = binary.BigEndian.AppendUint64(frame, maxWebsocketMessageSize+1)
+	frame = append(frame, 0, 0, 0, 0)
+	if _, err := conn.Write(frame); err != nil {
+		t.Fatalf("write frame: %v", err)
+	}
+
+	head := make([]byte, 4)
+	if _, err := io.ReadFull(br, head); err != nil {
+		t.Fatalf("gateway did not close the connection after the frame header: %v", err)
+	}
+	if head[0] != 0x88 || head[1] < 2 {
+		t.Fatalf("got frame %x, want a close frame with a status code", head)
+	}
+	if code := binary.BigEndian.Uint16(head[2:4]); code != 1009 {
+		t.Fatalf("close status %d, want 1009 (message too big)", code)
 	}
 }

@@ -49,3 +49,33 @@ func TestProcessClosesServerConn(t *testing.T) {
 		})
 	}
 }
+
+// A message that cannot be parsed ends the tunnel. The packets after it are
+// not processed.
+func TestProcessEndsOnMessageError(t *testing.T) {
+	server, gateway := net.Pipe()
+	defer server.Close()
+	in := newTransportMock()
+	for _, b := range [][]byte{make([]byte, maxFragmentSize+1), createPacket(PKT_TYPE_CLOSE_CHANNEL, make([]byte, 4))} {
+		p := newPacketMock()
+		p.addBytes(b)
+		in.addPacket(p)
+	}
+	tunnel := &Tunnel{transportIn: in, transportOut: in, rwc: gateway}
+	h := NewProcessor(&Gateway{}, tunnel)
+	h.state = SERVER_STATE_OPENED
+
+	done := make(chan error, 1)
+	go func() { done <- h.Process(context.Background()) }()
+	select {
+	case err := <-done:
+		assert.Error(t, err)
+		assert.Equal(t, SERVER_STATE_OPENED, h.state, "the close channel packet after the error must not be processed")
+	case <-time.After(2 * time.Second):
+		t.Fatal("Process did not return")
+	}
+
+	server.SetReadDeadline(time.Now().Add(time.Second))
+	_, err := server.Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.EOF)
+}
