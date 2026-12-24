@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -319,4 +320,44 @@ func TestFragmentWithMultiMessage(t *testing.T) {
 	_, err = readMessage(transport)
 	// no more packets
 	assert.NotNil(t, err)
+}
+
+// TestReadMessageStopsAtFrameError sends one packet that cannot be parsed and
+// is longer than maxFragmentSize. readMessage must return with an error for
+// it, and not parse the same bytes again.
+func TestReadMessageStopsAtFrameError(t *testing.T) {
+	invalidSize := make([]byte, headerLen+70*1024)
+	binary.LittleEndian.PutUint16(invalidSize[0:2], PKT_TYPE_DATA)
+	binary.LittleEndian.PutUint32(invalidSize[4:8], 0xFFFFFFFF)
+
+	cases := map[string][]byte{
+		"zero bytes, one more than maxFragmentSize": make([]byte, maxFragmentSize+1),
+		"invalid declared size":                     invalidSize,
+	}
+	for name, data := range cases {
+		t.Run(name, func(t *testing.T) {
+			transport := newTransportMock()
+			p := newPacketMock()
+			p.addBytes(data)
+			transport.addPacket(p)
+
+			type result struct {
+				messages []*message
+				err      error
+			}
+			done := make(chan result, 1)
+			go func() {
+				m, err := readMessage(transport)
+				done <- result{m, err}
+			}()
+			select {
+			case r := <-done:
+				assert.Nil(t, r.err)
+				assert.Len(t, r.messages, 1)
+				assert.NotNil(t, r.messages[0].err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("readMessage did not return")
+			}
+		})
+	}
 }

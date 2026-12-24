@@ -76,6 +76,11 @@ func readMessage(in transport.Transport) ([]*message, error) {
 	for packet.hasMoreData() {
 		message = handleMsgFrame(packet)
 		messages = append(messages, message)
+		// After an error the read position is not reliable: the rest of
+		// the packet cannot be parsed, and the caller ends the tunnel.
+		if message.err != nil {
+			break
+		}
 	}
 	return messages, nil
 }
