@@ -52,13 +52,13 @@ If you know which authentication mode you want:
 2. Change the host names, the file paths and the values that start with `REPLACE-ME`.
 3. If the example does not set `Server.Port`, set `Server.Port: 9443` in `rdpgw.yaml`. For header
    authentication, publish the port that the example sets, not 9443.
-4. Start the container. Change `v3.2.0` to the most recent
+4. Start the container. Change `v3.2.1` to the most recent
     [release](https://github.com/bolkedebruin/rdpgw/releases):
 
     ```sh
     podman run -d --name rdpgw -p 443:9443 \
       -v /etc/rdpgw:/etc/rdpgw:ro,Z \
-      ghcr.io/bolkedebruin/rdpgw:v3.2.0 -c /etc/rdpgw/rdpgw.yaml
+      ghcr.io/bolkedebruin/rdpgw:v3.2.1 -c /etc/rdpgw/rdpgw.yaml
     ```
 
     The `Z` option lets the container read the files on a host with SELinux.
