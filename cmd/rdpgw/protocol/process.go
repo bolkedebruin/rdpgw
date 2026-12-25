@@ -42,6 +42,10 @@ func NewProcessor(gw *Gateway, tunnel *Tunnel) *Processor {
 
 const tunnelId = 10
 
+// serverCaps are the HTTP_CAPABILITY_TYPE flags the gateway supports. The
+// tunnel response offers only those the client asked for too.
+const serverCaps = HTTP_CAPABILITY_IDLE_TIMEOUT
+
 func (p *Processor) Process(ctx context.Context) error {
 	// forward only closes the server connection when the server side fails, so a
 	// channel closed by the client (or a broken tunnel) would leave it open
@@ -88,20 +92,20 @@ func (p *Processor) Process(ctx context.Context) error {
 				if p.state != SERVER_STATE_HANDSHAKE {
 					log.Printf("Tunnel create attempted while in wrong state %d != %d",
 						p.state, SERVER_STATE_HANDSHAKE)
-					msg := p.tunnelResponse(E_PROXY_INTERNALERROR)
+					msg := p.tunnelResponse(E_PROXY_INTERNALERROR, 0)
 					p.tunnel.Write(msg)
 					return fmt.Errorf("%x: PAA cookie rejected, wrong state", E_PROXY_INTERNALERROR)
 				}
-				_, cookie := p.tunnelRequest(message.msg)
+				clientCaps, cookie := p.tunnelRequest(message.msg)
 				if p.gw.CheckPAACookie != nil {
 					if ok, _ := p.gw.CheckPAACookie(ctx, cookie); !ok {
 						log.Printf("Invalid PAA cookie received from client %s", p.tunnel.User.GetAttribute(identity.AttrClientIp))
-						msg := p.tunnelResponse(E_PROXY_COOKIE_AUTHENTICATION_ACCESS_DENIED)
+						msg := p.tunnelResponse(E_PROXY_COOKIE_AUTHENTICATION_ACCESS_DENIED, 0)
 						p.tunnel.Write(msg)
 						return fmt.Errorf("%x: invalid PAA cookie", E_PROXY_COOKIE_AUTHENTICATION_ACCESS_DENIED)
 					}
 				}
-				msg := p.tunnelResponse(ERROR_SUCCESS)
+				msg := p.tunnelResponse(ERROR_SUCCESS, clientCaps)
 				p.tunnel.Write(msg)
 				p.state = SERVER_STATE_TUNNEL_CREATE
 			case PKT_TYPE_TUNNEL_AUTH:
@@ -153,7 +157,7 @@ func (p *Processor) Process(ctx context.Context) error {
 				p.tunnel.rwc, err = dial(ctx, "tcp", host)
 				if err != nil {
 					log.Printf("Error connecting to %s, %s", host, err)
-					msg := p.channelResponse(E_PROXY_INTERNALERROR)
+					msg := p.channelResponse(E_PROXY_TS_CONNECTFAILED)
 					p.tunnel.Write(msg)
 					return err
 				}
@@ -250,7 +254,12 @@ func (p *Processor) tunnelRequest(data []byte) (caps uint32, cookie string) {
 	binary.Read(r, binary.LittleEndian, &fields)
 	r.Seek(2, io.SeekCurrent)
 
-	if fields == HTTP_TUNNEL_PACKET_FIELD_PAA_COOKIE {
+	// The optional fields are the reauthentication tunnel context (8 bytes)
+	// and then the PAA cookie, each present when its flag is set.
+	if fields&HTTP_TUNNEL_PACKET_FIELD_REAUTH != 0 {
+		r.Seek(8, io.SeekCurrent)
+	}
+	if fields&HTTP_TUNNEL_PACKET_FIELD_PAA_COOKIE != 0 {
 		var size uint16
 		binary.Read(r, binary.LittleEndian, &size)
 		cookieB := make([]byte, size)
@@ -260,7 +269,9 @@ func (p *Processor) tunnelRequest(data []byte) (caps uint32, cookie string) {
 	return
 }
 
-func (p *Processor) tunnelResponse(errorCode int) []byte {
+// tunnelResponse answers a tunnel create request. caps are the capabilities the
+// client offered; the response carries those the gateway supports too.
+func (p *Processor) tunnelResponse(errorCode int, caps uint32) []byte {
 	buf := new(bytes.Buffer)
 
 	binary.Write(buf, binary.LittleEndian, uint16(0))                                                                    // server version
@@ -271,7 +282,7 @@ func (p *Processor) tunnelResponse(errorCode int) []byte {
 	// tunnel id (when is it used?)
 	binary.Write(buf, binary.LittleEndian, uint32(tunnelId))
 
-	binary.Write(buf, binary.LittleEndian, uint32(HTTP_CAPABILITY_IDLE_TIMEOUT))
+	binary.Write(buf, binary.LittleEndian, caps&serverCaps)
 
 	return createPacket(PKT_TYPE_TUNNEL_RESPONSE, buf.Bytes())
 }

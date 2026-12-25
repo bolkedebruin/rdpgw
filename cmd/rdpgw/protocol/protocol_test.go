@@ -151,7 +151,7 @@ func TestTunnelCreation(t *testing.T) {
 		t.Fatalf("tunnelRequest failed got token %s, expected %s", token, client.PAAToken)
 	}
 
-	data = h.tunnelResponse(ERROR_SUCCESS)
+	data = h.tunnelResponse(ERROR_SUCCESS, caps)
 	_, _, pkt, err = verifyPacketHeader(data, PKT_TYPE_TUNNEL_RESPONSE, TunnelCreateResponseLen)
 	if err != nil {
 		t.Fatalf("verifyHeader failed: %s", err)

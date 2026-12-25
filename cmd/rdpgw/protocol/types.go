@@ -56,6 +56,7 @@ const (
 
 const (
 	HTTP_TUNNEL_PACKET_FIELD_PAA_COOKIE = 0x1
+	HTTP_TUNNEL_PACKET_FIELD_REAUTH     = 0x2
 )
 
 const (

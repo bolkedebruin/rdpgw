@@ -9,6 +9,15 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 ## [Unreleased]
 
+### Changed
+
+- When the gateway cannot connect to the RDP host, it answers the client with `E_PROXY_TS_CONNECTFAILED` instead of `E_PROXY_INTERNALERROR`, so the client can report that the remote computer cannot be reached.
+- The tunnel response lists only the capabilities that both the client and the gateway support. Before, it always listed the idle timeout, also when the client did not offer it.
+
+### Fixed
+
+- The gateway reads the PAA cookie from a tunnel request that also carries a reauthentication context. Before, it read the cookie only when no other optional field was present.
+
 ## [3.2.1] - 2026-12-24
 
 ### Changed
