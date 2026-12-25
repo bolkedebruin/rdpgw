@@ -281,8 +281,7 @@ func TestHandleWebInterface(t *testing.T) {
 
 				// Check for key elements (using fallback template)
 				expectedElements := []string{
-					"serversGrid",
-					"connectButton",
+					"hostList",
 					"loadServers",
 					"connectToServer",
 				}

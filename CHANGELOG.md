@@ -9,6 +9,24 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 ## [Unreleased]
 
+### Changed
+
+- The web page has a new design that follows Apple's Human Interface Guidelines and WCAG 2.2 level AA.
+  The hosts are one list of plain rows. The row is the button, and it shows the host name once.
+  The page shows the address only when it is not the name, and the port only when it is not 3389.
+  The colours are neutral with one accent colour, follow the system setting for light and dark, and have the contrast that WCAG asks for.
+  Each row is at least 44 px high and has a visible focus.
+  The rules, the tokens and the sources are in `docs/web-design-system.md`.
+  `cmd/rdpgw/templates/preview.html` shows each component with the real style sheet.
+  If you use your own copy of `index.html`, `app.js` or `style.css`, update all three together. The class names and the id of the list changed.
+- The page shows `Preparing…` in the row that you chose, and no progress bar. The page could not measure the progress.
+- The built-in page, which rdpgw shows when it cannot read `index.html`, uses the same colours and the same list. It calls `/api/v1/hosts` (before: `/api/hosts`, which does not exist) and sets the host text with `textContent`.
+
+### Removed
+
+- The `theme`, `ui.progress_animation_duration_ms` and `ui.show_user_avatar` values of the web page configuration. No code read them.
+  The page has no avatar and no progress bar.
+
 ## [3.2.1] - 2026-12-24
 
 ### Changed

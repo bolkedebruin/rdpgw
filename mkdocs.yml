@@ -43,6 +43,7 @@ nav:
       - Configuration: configuration.md
       - Clients: clients.md
       - Troubleshooting: troubleshooting.md
+      - Web page design: web-design-system.md
   - Explanation:
       - Architecture: architecture.md
       - Security model: security-model.md

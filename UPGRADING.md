@@ -4,6 +4,17 @@ Read the sections for each release between your version and the new version.
 Each section starts with an "Applies to" line. If the line does not match your deployment, you can skip the section.
 [CHANGELOG.md](CHANGELOG.md) lists all changes.
 
+## Upgrading from 3.2.1 to the next release
+
+### The web page has a new design
+
+Applies to: deployments with their own copy of `index.html`, `app.js` or `style.css` (a `templates` directory that you changed or mounted).
+
+The class names of the style sheet and the id of the host list changed (`serversGrid` is now `hostList`).
+A copy of one file does not work with the new version of the other two files.
+Start from the new files and apply your changes again. `docs/web-design-system.md` describes the tokens and the components.
+The unused `theme`, `ui.progress_animation_duration_ms` and `ui.show_user_avatar` values of `config-example.json` are gone.
+
 ## Upgrading from 3.2.0 to 3.2.1
 
 ### WebSocket messages are limited to 1 MiB

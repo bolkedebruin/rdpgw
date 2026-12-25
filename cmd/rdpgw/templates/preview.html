@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<!--
+  Static preview of the rdpgw web page components, with the real style.css.
+  Open this file in a browser. It needs no server and no build step.
+  rdpgw does not serve this file. The rules are in docs/web-design-system.md.
+  Light or dark follows the system setting. To see the other one, change the
+  setting of the system or use the rendering tools of the browser.
+  The hover and focus states are shown with the helper classes of this file,
+  because a static page cannot hold them. The helpers use the same tokens.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>rdpgw web page components</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        /* Layout of this preview page only. It is not part of the design system. */
+        .preview-section { margin-bottom: var(--space-5); }
+        .preview-section h2 { font-size: var(--text-lg); margin-bottom: var(--space-1); }
+        .preview-note { color: var(--muted-foreground); font-size: var(--text-sm); margin-bottom: var(--space-3); }
+        .preview-label { color: var(--muted-foreground); font-size: var(--text-sm); margin: var(--space-3) 0 var(--space-1); }
+        .preview-hover { background: var(--hover); }
+        .preview-focus { outline: var(--focus-width) solid var(--accent); outline-offset: calc(var(--focus-width) * -1); }
+        .preview-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: var(--space-2); list-style: none; }
+        .preview-swatch { border: 1px solid var(--separator); font-size: var(--text-sm); }
+        .preview-swatch div:first-child { height: 3rem; }
+        .preview-swatch div:last-child { padding: var(--space-1); }
+    </style>
+</head>
+<body>
+    <header class="header">
+        <div class="logo">
+            <img src="../../../assets/icon.svg" alt="">
+            RDP Gateway
+        </div>
+        <div class="user-info">Alice Lee</div>
+    </header>
+
+    <main class="main">
+        <h1 class="title">Components of the web page</h1>
+
+        <section class="preview-section">
+            <h2>Colour tokens</h2>
+            <p class="preview-note">Neutral greys and one flat accent. The page follows the system setting, and light is the default.</p>
+            <ul class="preview-swatches">
+                <li class="preview-swatch"><div style="background: var(--background)"></div><div>--background</div></li>
+                <li class="preview-swatch"><div style="background: var(--foreground)"></div><div>--foreground</div></li>
+                <li class="preview-swatch"><div style="background: var(--muted-foreground)"></div><div>--muted-foreground</div></li>
+                <li class="preview-swatch"><div style="background: var(--separator)"></div><div>--separator</div></li>
+                <li class="preview-swatch"><div style="background: var(--hover)"></div><div>--hover</div></li>
+                <li class="preview-swatch"><div style="background: var(--accent)"></div><div>--accent</div></li>
+                <li class="preview-swatch"><div style="background: var(--destructive)"></div><div>--destructive</div></li>
+            </ul>
+        </section>
+
+        <section class="preview-section">
+            <h2>Host row</h2>
+            <p class="preview-note">The row is the button. It shows the name once. It shows the address only when the address is not the name, and the port only when it is not 3389.</p>
+
+            <p class="preview-label">Normal: name only</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button"><span class="host-text"><span class="host-name">WIN11MRD</span></span><span class="host-action">Connect</span></button></li>
+            </ul>
+
+            <p class="preview-label">Address differs from the name</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button"><span class="host-text"><span class="host-name">Accounting</span><span class="host-address">acc-rds-01.corp.example</span></span><span class="host-action">Connect</span></button></li>
+            </ul>
+
+            <p class="preview-label">Port is not 3389</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button"><span class="host-text"><span class="host-name">lab-pc-04:3390</span></span><span class="host-action">Connect</span></button></li>
+            </ul>
+
+            <p class="preview-label">Long name. It wraps and is not cut</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button"><span class="host-text"><span class="host-name">engineering-workstation-berlin-building-3-floor-2-desk-14.corp.example</span></span><span class="host-action">Connect</span></button></li>
+            </ul>
+
+            <p class="preview-label">Hover</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button preview-hover"><span class="host-text"><span class="host-name">WIN11MRD</span></span><span class="host-action">Connect</span></button></li>
+            </ul>
+
+            <p class="preview-label">Focus. Press Tab in a real list to see it</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button preview-focus"><span class="host-text"><span class="host-name">WIN11MRD</span></span><span class="host-action">Connect</span></button></li>
+            </ul>
+
+            <p class="preview-label">Busy. The row is disabled while the page prepares the file</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button" disabled aria-busy="true"><span class="host-text"><span class="host-name">WIN11MRD</span></span><span class="host-action">Preparing…</span></button></li>
+            </ul>
+
+            <p class="preview-label">A list of several rows</p>
+            <ul class="host-list">
+                <li><button type="button" class="host-button"><span class="host-text"><span class="host-name">WIN11MRD</span></span><span class="host-action">Connect</span></button></li>
+                <li><button type="button" class="host-button"><span class="host-text"><span class="host-name">Accounting</span><span class="host-address">acc-rds-01.corp.example</span></span><span class="host-action">Connect</span></button></li>
+                <li><button type="button" class="host-button"><span class="host-text"><span class="host-name">lab-pc-04:3390</span></span><span class="host-action">Connect</span></button></li>
+            </ul>
+
+            <p class="preview-label">Empty</p>
+            <ul class="host-list">
+                <li class="empty">No servers are available.</li>
+            </ul>
+        </section>
+
+        <section class="preview-section">
+            <h2>Message</h2>
+            <p class="preview-note">One message at a time, above the list. The text says what happened. The colour of the border only adds to it.</p>
+            <div class="message" role="status">RDP file downloaded. Please open it with your RDP client.</div>
+            <div class="message error" role="alert">Failed to download RDP file. Please try again.</div>
+        </section>
+    </main>
+</body>
+</html>
