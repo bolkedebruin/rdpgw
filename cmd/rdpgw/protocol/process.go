@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/identity"
+	"github.com/bolkedebruin/rdpgw/cmd/rdpgw/transport"
 )
 
 type Processor struct {
@@ -54,6 +55,7 @@ func (p *Processor) Process(ctx context.Context) error {
 			p.tunnel.rwc.Close()
 		}
 	}()
+	p.setReadDeadline(time.Now().Add(p.gw.handshakeWait()))
 	for {
 		//pt, sz, pkt, err := p.tunnel.Read()
 		messages, err := p.tunnel.Read()
@@ -163,6 +165,7 @@ func (p *Processor) Process(ctx context.Context) error {
 				}
 				p.tunnel.TargetServer = host
 				log.Printf("Connection established")
+				p.setReadDeadline(time.Time{})
 				msg := p.channelResponse(ERROR_SUCCESS)
 				p.tunnel.Write(msg)
 
@@ -176,7 +179,10 @@ func (p *Processor) Process(ctx context.Context) error {
 					return errors.New("wrong state")
 				}
 				p.state = SERVER_STATE_OPENED
-				receive(message.msg, p.tunnel.rwc)
+				if err := receive(message.msg, p.tunnel.rwc); err != nil {
+					log.Printf("Cannot forward data to %s: %s", p.tunnel.TargetServer, err)
+					return err
+				}
 			case PKT_TYPE_KEEPALIVE:
 				// keepalives can be received while the channel is not open yet
 				if p.state < SERVER_STATE_CHANNEL_CREATE {
@@ -200,6 +206,18 @@ func (p *Processor) Process(ctx context.Context) error {
 				log.Printf("Unknown packet (size %d): %x", message.length, message.msg)
 			}
 		}
+	}
+}
+
+// setReadDeadline limits how long the tunnel waits for the next packet from
+// the client. A zero time removes the limit.
+func (p *Processor) setReadDeadline(t time.Time) {
+	d, ok := p.tunnel.transportIn.(transport.ReadDeadliner)
+	if !ok {
+		return
+	}
+	if err := d.SetReadDeadline(t); err != nil {
+		log.Printf("Cannot set read deadline: %s", err)
 	}
 }
 

@@ -54,6 +54,10 @@ func (t *LegacyPKT) Close() error {
 	return t.Conn.Close()
 }
 
+func (t *LegacyPKT) SetReadDeadline(d time.Time) error {
+	return t.Conn.SetReadDeadline(d)
+}
+
 // [MS-TSGU]: Terminal Services Gateway Server Protocol version 39.0
 // The server sends back the final status code 200 OK, and also a random entity body of limited size (100 bytes).
 // This enables a reverse proxy to start allowing data from the RDG server to the RDG client. The RDG server does

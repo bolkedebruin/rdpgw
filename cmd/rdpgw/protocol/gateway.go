@@ -56,6 +56,20 @@ type Gateway struct {
 
 	ReceiveBuf int
 	SendBuf    int
+
+	// handshakeTimeout replaces defaultHandshakeTimeout when set. For tests.
+	handshakeTimeout time.Duration
+}
+
+// defaultHandshakeTimeout is the time a client has to complete the handshake
+// and open a channel. Until then, the client is not authorized.
+const defaultHandshakeTimeout = 30 * time.Second
+
+func (g *Gateway) handshakeWait() time.Duration {
+	if g.handshakeTimeout > 0 {
+		return g.handshakeTimeout
+	}
+	return defaultHandshakeTimeout
 }
 
 // maxWebsocketMessageSize is the largest WebSocket message that the gateway
@@ -78,11 +92,7 @@ func (g *Gateway) HandleGatewayProtocol(w http.ResponseWriter, r *http.Request) 
 	connId := r.Header.Get(rdgConnectionIdKey)
 	x, found := c.Get(connId)
 	if !found {
-		t = &Tunnel{
-			RDGId:      connId,
-			RemoteAddr: id.GetAttribute(identity.AttrRemoteAddr).(string),
-			User:       id,
-		}
+		t = newTunnel(connId, id.GetAttribute(identity.AttrRemoteAddr).(string), id)
 	} else {
 		t = x.(*Tunnel)
 		if !tunnelOwnerMatches(t, id, g.TokenAuth) {
@@ -249,6 +259,9 @@ func (g *Gateway) handleWebsocketProtocol(ctx context.Context, c *websocket.Conn
 // The legacy protocol (no websockets) uses an RDG_IN_DATA for client -> server
 // and RDG_OUT_DATA for server -> client data. The handshakeRequest procedure is a bit different
 // to ensure the connections do not get cached or terminated by a proxy prematurely.
+//
+// The client sends RDG_OUT_DATA first. Its request keeps its connection until
+// the RDG_IN_DATA request ends, or until the handshake timeout if none arrives.
 func (g *Gateway) handleLegacyProtocol(w http.ResponseWriter, r *http.Request, t *Tunnel) {
 	log.Printf("Session %s, %t, %t", t.RDGId, t.transportOut != nil, t.transportIn != nil)
 
@@ -259,13 +272,28 @@ func (g *Gateway) handleLegacyProtocol(w http.ResponseWriter, r *http.Request, t
 			log.Printf("cannot hijack connection to support RDG OUT data channel: %s", err)
 			return
 		}
+		defer out.Close()
 		log.Printf("Opening RDGOUT for client %s", id.GetAttribute(identity.AttrClientIp))
 
 		t.transportOut = out
 		out.SendAccept(true)
 
 		c.Set(t.RDGId, t, cache.DefaultExpiration)
+
+		select {
+		case <-t.legacyIn:
+			<-t.legacyDone
+		case <-time.After(g.handshakeWait()):
+			log.Printf("No RDGIN for session %s, closing RDGOUT", t.RDGId)
+			if x, ok := c.Get(t.RDGId); ok && x == t {
+				c.Delete(t.RDGId)
+			}
+		}
 	} else if r.Method == MethodRDGIN {
+		if t.transportOut == nil {
+			http.Error(w, "RDG_OUT_DATA must come before RDG_IN_DATA", http.StatusBadRequest)
+			return
+		}
 		legacyConnections.Inc()
 		defer legacyConnections.Dec()
 
@@ -280,11 +308,14 @@ func (g *Gateway) handleLegacyProtocol(w http.ResponseWriter, r *http.Request, t
 			t.Id = uuid.New().String()
 			t.transportIn = in
 			c.Set(t.RDGId, t, cache.DefaultExpiration)
+			close(t.legacyIn)
+			defer close(t.legacyDone)
 
 			log.Printf("Opening RDGIN for client %s", id.GetAttribute(identity.AttrClientIp))
 			in.SendAccept(false)
 
 			// read some initial data
+			in.SetReadDeadline(time.Now().Add(g.handshakeWait()))
 			in.Drain()
 
 			log.Printf("Legacy handshakeRequest done for client %s", id.GetAttribute(identity.AttrClientIp))

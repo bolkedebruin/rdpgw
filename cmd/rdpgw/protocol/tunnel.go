@@ -45,6 +45,22 @@ type Tunnel struct {
 
 	// LastSeen is when the server received the last packet from the client
 	LastSeen time.Time
+
+	// legacyIn is closed when the RDG_IN_DATA request of a legacy tunnel
+	// starts the tunnel, and legacyDone when that request ends. The
+	// RDG_OUT_DATA request waits for them to close its connection.
+	legacyIn   chan struct{}
+	legacyDone chan struct{}
+}
+
+func newTunnel(rdgId, remoteAddr string, user identity.Identity) *Tunnel {
+	return &Tunnel{
+		RDGId:      rdgId,
+		RemoteAddr: remoteAddr,
+		User:       user,
+		legacyIn:   make(chan struct{}),
+		legacyDone: make(chan struct{}),
+	}
 }
 
 type message struct {

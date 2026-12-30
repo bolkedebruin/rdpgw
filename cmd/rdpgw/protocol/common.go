@@ -142,16 +142,19 @@ func forward(in net.Conn, tunnel *Tunnel) {
 	}
 }
 
-// receive data received from the gateway client, unwrap and forward the remote desktop server
-func receive(data []byte, out net.Conn) {
-	buf := bytes.NewReader(data)
-
-	var cblen uint16
-	binary.Read(buf, binary.LittleEndian, &cblen)
-	pkt := make([]byte, cblen)
-	binary.Read(buf, binary.LittleEndian, &pkt)
-
-	out.Write(pkt)
+// receive unwraps a data packet from the gateway client and writes its data to
+// the remote desktop server. The packet is a 2-byte length and then the data.
+// A packet with less data than its length is an error.
+func receive(data []byte, out net.Conn) error {
+	if len(data) < 2 {
+		return fmt.Errorf("data packet of %d bytes has no length", len(data))
+	}
+	cblen := int(binary.LittleEndian.Uint16(data))
+	if len(data)-2 < cblen {
+		return fmt.Errorf("data packet declares %d bytes but holds %d", cblen, len(data)-2)
+	}
+	_, err := out.Write(data[2 : 2+cblen])
+	return err
 }
 
 // wrapSyscallError takes an error and a syscall name. If the error is

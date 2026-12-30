@@ -13,10 +13,13 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 - When the gateway cannot connect to the RDP host, it answers the client with `E_PROXY_TS_CONNECTFAILED` instead of `E_PROXY_INTERNALERROR`, so the client can report that the remote computer cannot be reached.
 - The tunnel response lists only the capabilities that both the client and the gateway support. Before, it always listed the idle timeout, also when the client did not offer it.
+- A client has 30 seconds to complete the handshake and open a channel. Before, the gateway waited without a limit for a client that sent nothing.
+- With the legacy HTTP transport, the gateway closes the `RDG_OUT_DATA` connection when the tunnel ends, or after 30 seconds when no `RDG_IN_DATA` request comes. It refuses an `RDG_IN_DATA` request that comes before its `RDG_OUT_DATA` request with status 400.
 
 ### Fixed
 
 - The gateway reads the PAA cookie from a tunnel request that also carries a reauthentication context. Before, it read the cookie only when no other optional field was present.
+- The gateway ends the tunnel when a data packet from the client holds less data than its length field says. Before, it added zero bytes up to that length and sent them to the RDP host.
 
 ## [3.2.1] - 2026-12-24
 

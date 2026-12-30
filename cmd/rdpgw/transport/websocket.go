@@ -2,6 +2,8 @@ package transport
 
 import (
 	"errors"
+	"time"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -39,4 +41,8 @@ func (t *WSPKT) WritePacket(b []byte) (n int, err error) {
 
 func (t *WSPKT) Close() error {
 	return t.Conn.Close()
+}
+
+func (t *WSPKT) SetReadDeadline(d time.Time) error {
+	return t.Conn.SetReadDeadline(d)
 }
