@@ -20,6 +20,7 @@ Read [UPGRADING.md](UPGRADING.md) before you upgrade to a new major or minor rel
 
 - The gateway reads the PAA cookie from a tunnel request that also carries a reauthentication context. Before, it read the cookie only when no other optional field was present.
 - The gateway ends the tunnel when a data packet from the client holds less data than its length field says. Before, it added zero bytes up to that length and sent them to the RDP host.
+- The built-in web page that is shown when the templates directory is missing lists the hosts again. It requested `/api/hosts`, which the gateway does not serve. It now also shows host names as text and uses the system colours.
 
 ## [3.2.1] - 2026-12-24
 

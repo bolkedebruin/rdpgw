@@ -443,3 +443,18 @@ func TestHostSelectionIntegration(t *testing.T) {
 		})
 	}
 }
+
+// The fallback page lists the hosts from the API route that the gateway
+// serves, and shows host names as text.
+func TestFallbackTemplate(t *testing.T) {
+	for _, want := range []string{"fetch('/api/v1/hosts')", "button.textContent = server.name"} {
+		if !strings.Contains(fallbackHTMLTemplate, want) {
+			t.Errorf("fallback page does not contain %q", want)
+		}
+	}
+	for _, unwanted := range []string{"innerHTML", "#667eea", "#764ba2"} {
+		if strings.Contains(fallbackHTMLTemplate, unwanted) {
+			t.Errorf("fallback page contains %q", unwanted)
+		}
+	}
+}
